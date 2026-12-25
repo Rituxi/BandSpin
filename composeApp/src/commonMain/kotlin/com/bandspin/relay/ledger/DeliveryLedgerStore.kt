@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /**
@@ -102,13 +104,18 @@ class DataStoreRelayLedgerBackend(
         encodeDefaults = false
     }
 
+    private val accountHashesSerializer = MapSerializer(
+        String.serializer(),
+        MapSerializer(String.serializer(), String.serializer()),
+    )
+
     override val stateFlow: Flow<PersistedRelayData> = dataStore.data.map { prefs ->
         val hashesRaw = prefs[KEY_ACCOUNT_HASHES_JSON]
         val parsedHashes = if (hashesRaw.isNullOrBlank()) {
             emptyMap()
         } else {
             runCatching {
-                ledgerJson.decodeFromString<Map<String, Map<String, String>>>(hashesRaw)
+                ledgerJson.decodeFromString(accountHashesSerializer, hashesRaw)
             }.getOrDefault(emptyMap())
         }
         PersistedRelayData(
@@ -141,7 +148,7 @@ class DataStoreRelayLedgerBackend(
                     ?.takeIf { it.isNotBlank() }
                     ?.let { raw ->
                         runCatching {
-                            ledgerJson.decodeFromString<Map<String, Map<String, String>>>(raw)
+                            ledgerJson.decodeFromString(accountHashesSerializer, raw)
                         }.getOrDefault(emptyMap())
                     }
                     .orEmpty(),
@@ -160,7 +167,10 @@ class DataStoreRelayLedgerBackend(
             } else {
                 prefs[KEY_LAST_RELAY_ERROR] = next.lastRelayError.take(300)
             }
-            prefs[KEY_ACCOUNT_HASHES_JSON] = ledgerJson.encodeToString(next.accountHashes)
+            prefs[KEY_ACCOUNT_HASHES_JSON] = ledgerJson.encodeToString(
+                accountHashesSerializer,
+                next.accountHashes,
+            )
         }
     }
 
@@ -286,6 +296,7 @@ class DeliveryLedgerStore(
         deliveredDateHashes: Map<String, String>,
         remainingPendingDays: Int,
         epochSec: Long,
+        cumulativeDeliveredInRun: Int = deliveredDateHashes.size,
     ) {
         if (accountId.isBlank() || deliveredDateHashes.isEmpty()) return
         backend.updateData { current ->
@@ -294,11 +305,25 @@ class DeliveryLedgerStore(
             val updatedAccounts = current.accountHashes + (accountId to mergedForAccount)
             current.copy(
                 accountHashes = updatedAccounts,
-                lastDeliveredDays = deliveredDateHashes.size,
+                lastDeliveredDays = cumulativeDeliveredInRun,
                 lastPendingDays = remainingPendingDays.coerceAtLeast(0),
                 lastRelayEpochSec = epochSec,
                 lastRelayError = null,
             )
+        }
+    }
+
+    suspend fun clearRelayErrorIfUpToDate(epochSec: Long) {
+        backend.updateData { current ->
+            if (current.lastRelayError == null) {
+                current
+            } else {
+                current.copy(
+                    lastPendingDays = 0,
+                    lastRelayEpochSec = epochSec,
+                    lastRelayError = null,
+                )
+            }
         }
     }
 

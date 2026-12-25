@@ -130,10 +130,10 @@ fun SoftGroupedCredentialsCard(
                         .clickable(role = Role.Button) { onAccountChange("") },
                     contentAlignment = Alignment.Center,
                 ) {
-                    SfIcon(
-                        systemName = "xmark.circle.fill",
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.XmarkCircleFill,
                         contentDescription = "清空",
-                        size = 20.dp,
+                        size = 19.dp,
                         tint = BandSpinColors.LabelTertiary,
                     )
                 }
@@ -203,6 +203,7 @@ fun SoftGroupedCredentialsCard(
                     systemName = if (passwordVisible) "eye.slash.fill" else "eye.fill",
                     contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
                     size = 20.dp,
+                    weight = FontWeight.Medium,
                     tint = BandSpinColors.LabelTertiary,
                 )
             }
@@ -405,10 +406,11 @@ fun SoftCaptchaCard(
                 enabled = enabled && !captchaLoading,
                 size = 40.dp,
             ) {
-                SfIcon(
-                    systemName = "arrow.clockwise",
+                BandSpinSfIcon(
+                    symbol = BandSpinSfSymbol.ArrowClockwise,
                     contentDescription = "刷新验证码",
-                    size = 19.dp,
+                    size = 18.dp,
+                    weight = SfGlyphWeight.Semibold,
                     tint = BandSpinColors.LabelPrimary,
                 )
             }
@@ -532,10 +534,10 @@ fun TokenPillField(
 
         if (showValidCheck) {
             Spacer(Modifier.width(6.dp))
-            SfIcon(
-                systemName = "checkmark.circle.fill",
+            BandSpinSfIcon(
+                symbol = BandSpinSfSymbol.CheckmarkCircleFill,
                 contentDescription = "格式有效",
-                size = 22.dp,
+                size = 21.dp,
                 tint = BandSpinColors.Green,
             )
         }
@@ -549,10 +551,10 @@ fun TokenPillField(
                     .clickable(role = Role.Button) { onValueChange("") },
                 contentAlignment = Alignment.Center,
             ) {
-                SfIcon(
-                    systemName = "xmark.circle.fill",
+                BandSpinSfIcon(
+                    symbol = BandSpinSfSymbol.XmarkCircleFill,
                     contentDescription = "清空",
-                    size = 20.dp,
+                    size = 19.dp,
                     tint = BandSpinColors.LabelTertiary,
                 )
             }
@@ -601,6 +603,7 @@ private fun InlinePastePill(
             systemName = "doc.on.clipboard.fill",
             contentDescription = null,
             size = 16.dp,
+            weight = FontWeight.Medium,
             tint = BandSpinColors.Blue,
         )
         Text(

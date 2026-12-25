@@ -68,7 +68,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
-import org.koin.mp.KoinPlatform
+import org.koin.compose.viewmodel.koinViewModel
 
 private enum class BandSpinAuthStage {
     Bootstrapping,
@@ -220,7 +220,7 @@ private fun BandSpinLiveFlow(
     val syncPreferences = koinInject<SyncPreferences>()
     val syncCoordinator = koinInject<SyncCoordinator>()
     val relayCoordinator = koinInject<BandSpinRelayCoordinator>()
-    val loginViewModel = remember { KoinPlatform.getKoin().get<LoginViewModel>() }
+    val loginViewModel = koinViewModel<LoginViewModel>()
 
     val loginState by loginViewModel.uiState.collectAsState()
     val prefsSnap by syncPreferences.snapshot.collectAsState()
@@ -346,6 +346,8 @@ private fun BandSpinLiveFlow(
                 if (cleared) {
                     AutoSyncPlatform.cancelManualSync()
                 }
+                loginViewModel.onPasswordChange("")
+                loginViewModel.goBackToCredentials()
                 authStage = BandSpinAuthStage.SignedOut
                 onShowToast("已退出小米账号")
             }
@@ -395,7 +397,9 @@ private fun BandSpinLiveScaffold(
 
     var otpInput by remember(loginState.step) { mutableStateOf("") }
     var captchaInput by remember(loginState.step, loginState.captchaIck) { mutableStateOf("") }
-    var tokenDraft by remember { mutableStateOf(relaySettings.rawConnectionToken) }
+    var tokenDraft by remember(relaySettings.rawConnectionToken) {
+        mutableStateOf(relaySettings.rawConnectionToken)
+    }
     var tokenSubmitting by remember { mutableStateOf(false) }
 
     var showOtpHelpSheet by remember { mutableStateOf(false) }

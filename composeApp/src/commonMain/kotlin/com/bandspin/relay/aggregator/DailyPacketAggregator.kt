@@ -164,19 +164,19 @@ object DailyPacketAggregator {
             val acc = bucketFor(date, offsetSec, record.observedAtSeconds)
             acc.workouts += toWorkoutBrief(session)
 
-            // 将锻炼期间的逐秒心率按分钟降采样合入当日分钟级心率池，防止 1Hz 密集采样扭曲全天均值
+            // 将锻炼期间的逐秒心率按分钟降采样合入对应自然日的分钟级心率池（支持跨零点夜跑无缝归属）
             val perMinuteBpm = HashMap<Long, MutableList<Double>>()
             for (sample in session.heartRateSeries) {
                 if (sample.value in 30.0..250.0) {
-                    val sampleDate = LocalCalendarMath.epochSecondsToLocalDate(sample.timeSec, offsetSec)
-                    if (sampleDate == date) {
-                        perMinuteBpm.getOrPut(sample.timeSec / 60L) { ArrayList() }.add(sample.value)
-                    }
+                    perMinuteBpm.getOrPut(sample.timeSec / 60L) { ArrayList() }.add(sample.value)
                 }
             }
             for ((minuteEpoch, values) in perMinuteBpm) {
+                val minuteSec = minuteEpoch * 60L
+                val sampleDate = LocalCalendarMath.epochSecondsToLocalDate(minuteSec, offsetSec)
                 val bpm = values.average().roundToInt()
-                acc.addHeartRateMinuteSample(minuteEpoch * 60L, bpm, offsetSec)
+                bucketFor(sampleDate, offsetSec, record.observedAtSeconds)
+                    .addHeartRateMinuteSample(minuteSec, bpm, offsetSec)
             }
         }
     }

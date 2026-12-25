@@ -122,7 +122,7 @@ fun BandSpinHomeScreen(
             onAutoSyncChange = actions.onAutoSyncChange,
         )
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
 
         val isSyncing = state.visualState == BandSpinHomeVisualState.Syncing
         val isExpired = state.visualState == BandSpinHomeVisualState.SessionExpired
@@ -144,6 +144,7 @@ fun BandSpinHomeScreen(
                     },
                     contentDescription = null,
                     size = 20.dp,
+                    weight = FontWeight.SemiBold,
                     tint = Color.White,
                     modifier = if (isSyncing) {
                         Modifier.graphicsLayer { rotationZ = spinDegrees }
@@ -169,7 +170,7 @@ fun BandSpinHomeScreen(
                         Modifier
                     },
                 )
-                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -222,10 +223,11 @@ private fun HomeTopPullDownMenuBar(
                     onClick = openMenu,
                     size = 44.dp,
                 ) {
-                    SfIcon(
-                        systemName = "ellipsis",
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.Ellipsis,
                         contentDescription = "更多选项",
-                        size = 20.dp,
+                        size = 19.dp,
+                        weight = SfGlyphWeight.Medium,
                         tint = BandSpinColors.LabelPrimary,
                     )
                 }
@@ -239,16 +241,23 @@ private fun HomeTopPullDownMenuBar(
                 },
                 backdrop = childBackdrop,
                 trailing = {
-                    SfIcon(
-                        systemName = if (batteryUnrestricted) "checkmark" else "bolt.fill",
-                        contentDescription = null,
-                        size = 18.dp,
-                        tint = if (batteryUnrestricted) {
-                            BandSpinColors.Green
-                        } else {
-                            BandSpinColors.LabelPrimary
-                        },
-                    )
+                    if (batteryUnrestricted) {
+                        BandSpinSfIcon(
+                            symbol = BandSpinSfSymbol.Checkmark,
+                            contentDescription = null,
+                            size = 16.5.dp,
+                            weight = SfGlyphWeight.Semibold,
+                            tint = BandSpinColors.Green,
+                        )
+                    } else {
+                        BandSpinSfIcon(
+                            symbol = BandSpinSfSymbol.BoltFill,
+                            contentDescription = null,
+                            size = 17.dp,
+                            weight = SfGlyphWeight.Regular,
+                            tint = BandSpinColors.LabelPrimary,
+                        )
+                    }
                 },
             )
             GlasmioMenuItem(
@@ -263,6 +272,7 @@ private fun HomeTopPullDownMenuBar(
                         systemName = "arrow.left.arrow.right",
                         contentDescription = null,
                         size = 18.dp,
+                        weight = FontWeight.Medium,
                         tint = BandSpinColors.LabelPrimary,
                     )
                 },
@@ -281,6 +291,7 @@ private fun HomeTopPullDownMenuBar(
                         systemName = "rectangle.portrait.and.arrow.right",
                         contentDescription = null,
                         size = 18.dp,
+                        weight = FontWeight.Medium,
                         tint = BandSpinColors.Red,
                     )
                 },
@@ -301,10 +312,11 @@ private fun HomeGroupedSettingsCard(
             onClick = actions.onTileRowClick,
             leading = {
                 SquircleRowBadge(palette = RowBadgePalette.Blue) {
-                    SfIcon(
-                        systemName = "switch.2",
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.Switch2,
                         contentDescription = null,
-                        size = 20.dp,
+                        size = 19.dp,
+                        weight = SfGlyphWeight.Regular,
                         tint = Color.White,
                     )
                 }
@@ -329,10 +341,11 @@ private fun HomeGroupedSettingsCard(
             onClick = actions.onTokenRowClick,
             leading = {
                 SquircleRowBadge(palette = RowBadgePalette.Teal) {
-                    SfIcon(
-                        systemName = "link",
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.Link,
                         contentDescription = null,
-                        size = 20.dp,
+                        size = 19.dp,
+                        weight = SfGlyphWeight.Medium,
                         tint = Color.White,
                     )
                 }
@@ -357,10 +370,11 @@ private fun HomeGroupedSettingsCard(
             onClick = actions.onAccountRowClick,
             leading = {
                 SquircleRowBadge(palette = RowBadgePalette.Gray) {
-                    SfIcon(
-                        systemName = "person.fill",
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.PersonFill,
                         contentDescription = null,
-                        size = 20.dp,
+                        size = 19.dp,
+                        weight = SfGlyphWeight.Regular,
                         tint = Color.White,
                     )
                 }
@@ -378,7 +392,7 @@ private fun HomeStatusPlacard(
     spinDegrees: Float,
     onAutoSyncChange: (Boolean) -> Unit,
 ) {
-    val placardShape = remember { ContinuousRoundedRectangle(28.dp) }
+    val placardShape = remember { ContinuousRoundedRectangle(26.dp) }
 
     val (title, subtitle) = when (visualState) {
         BandSpinHomeVisualState.Syncing ->

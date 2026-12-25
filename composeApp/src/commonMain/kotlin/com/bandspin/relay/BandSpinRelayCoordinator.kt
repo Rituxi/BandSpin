@@ -18,6 +18,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 单次增量聚合与投递摘要。
@@ -96,8 +98,14 @@ class BandSpinRelayCoordinator(
 
     /**
      * 立即对当前登录的小米账号执行一次增量按日聚合与云端投递。
+     * 始终切换至后台 I/O 调度器执行 SQLite 查询、SHA-256 摘要与 Gzip 压缩，确保前台 120Hz 液态玻璃动画零掉帧。
      */
-    suspend fun flushPendingDays(windowDaysOverride: Int = 0): RelayFlushReport = flushMutex.withLock {
+    suspend fun flushPendingDays(windowDaysOverride: Int = 0): RelayFlushReport =
+        withContext(Dispatchers.IO) {
+            flushPendingDaysInternal(windowDaysOverride)
+        }
+
+    private suspend fun flushPendingDaysInternal(windowDaysOverride: Int): RelayFlushReport = flushMutex.withLock {
         val accountId = session.activeUserIdOrNull
         if (accountId.isNullOrBlank()) {
             return@withLock RelayFlushReport(skippedNoToken = true)
@@ -150,6 +158,7 @@ class BandSpinRelayCoordinator(
             }
 
             if (changedPairs.isEmpty()) {
+                ledgerStore.clearRelayErrorIfUpToDate(epochSec = nowSec)
                 val upToDateReport = RelayFlushReport(
                     aggregatedDays = packets.size,
                     changedDays = 0,
@@ -174,6 +183,7 @@ class BandSpinRelayCoordinator(
                         ledgerStore.recordDeliveredBatch(
                             accountId = accountId,
                             deliveredDateHashes = chunk.associate { (pkt, hash) -> pkt.date to hash },
+                            cumulativeDeliveredInRun = deliveredTotal,
                             remainingPendingDays = remaining,
                             epochSec = clockEpochSeconds(),
                         )

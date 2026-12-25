@@ -49,6 +49,8 @@ class KtorRelayUploader(
     },
 ) : RelayTransport {
 
+    private val sharedClient: HttpClient by lazy(clientFactory)
+
     override suspend fun uploadBatch(
         endpoint: ParsedConnectionToken.RemoteEndpoint,
         batch: WearableSyncBatch,
@@ -61,9 +63,8 @@ class KtorRelayUploader(
         val gzipped = gzipCompressOrNull(rawBytes)
         val payloadBytes = gzipped ?: rawBytes
 
-        val client = clientFactory()
         return try {
-            val response = client.post(endpoint.endpointUrl) {
+            val response = sharedClient.post(endpoint.endpointUrl) {
                 contentType(ContentType.Application.Json)
                 header(HEADER_SCHEMA_VERSION, batch.schemaVersion.toString())
                 if (!endpoint.bearerToken.isNullOrBlank()) {
@@ -104,8 +105,6 @@ class KtorRelayUploader(
                 message = e.message?.take(160) ?: "网络连接超时或无法访问同步地址",
                 retryable = true,
             )
-        } finally {
-            client.close()
         }
     }
 

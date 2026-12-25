@@ -373,6 +373,44 @@ class WearableRelayArchitectureTest {
     }
 
     @Test
+    fun aggregator_preserves_cross_midnight_workout_heart_rate_across_both_calendar_days() {
+        // 2026-05-10 23:55 ~ 2026-05-11 00:10 跨零点夜跑
+        val lateStart = dayStartUtc + (23 * 60 + 55) * 60L
+        val lateEnd = dayStartUtc + (24 * 60 + 10) * 60L
+        val hrSeries = listOf(
+            WorkoutTimedSample(timeSec = dayStartUtc + (23 * 60 + 56) * 60L, value = 148.0),
+            WorkoutTimedSample(timeSec = dayStartUtc + (24 * 60 + 5) * 60L, value = 156.0),
+        )
+        val workoutRecord = assertNotNull(
+            CloudRecordMapper.workout(
+                session = WorkoutSession(
+                    startTime = lateStart,
+                    endTime = lateEnd,
+                    activityType = "outdoor_running",
+                    distanceMeters = 2_400.0,
+                    caloriesKcal = 165.0,
+                    avgHeartRateBpm = 152,
+                    tzIn15Min = tzUtcPlus8QuarterHours,
+                    heartRateSeries = hrSeries,
+                ),
+                summaryFingerprint = 98765L,
+                complete = true,
+                observedAtSeconds = lateEnd + 30L,
+                ingestRunId = null,
+                source = SyncMethod.MI_CLOUD,
+            ),
+        )
+
+        val packets = DailyPacketAggregator.aggregateRecords(
+            records = listOf(workoutRecord),
+            fallbackTzOffsetMin = 480,
+        )
+        assertEquals(listOf("2026-05-10", "2026-05-11"), packets.map { it.date })
+        assertEquals(148, packets[0].series.hr5m[287]) // 23:55 槽位
+        assertEquals(156, packets[1].series.hr5m[1]) // 次日 00:05 槽位
+    }
+
+    @Test
     fun delivery_ledger_skips_unchanged_days_detects_intraday_updates_isolates_accounts_and_resets_on_new_token() =
         runTest {
             val store = DeliveryLedgerStore(InMemoryRelayLedgerBackend())

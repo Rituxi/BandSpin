@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
@@ -222,10 +223,11 @@ fun BandSpinVerifyScreen(
                 onClick = actions.onBack,
                 size = 44.dp,
             ) {
-                SfIcon(
-                    systemName = "chevron.left",
+                BandSpinSfIcon(
+                    symbol = BandSpinSfSymbol.ChevronLeft,
                     contentDescription = "返回",
-                    size = 20.dp,
+                    size = 17.dp,
+                    weight = SfGlyphWeight.Semibold,
                     tint = BandSpinColors.LabelPrimary,
                 )
             }
@@ -242,6 +244,7 @@ fun BandSpinVerifyScreen(
                     systemName = "lock.shield.fill",
                     contentDescription = null,
                     size = 44.dp,
+                    weight = FontWeight.Medium,
                     tint = BandSpinColors.Blue,
                 )
             }
@@ -355,10 +358,11 @@ fun BandSpinTokenScreen(
                     onClick = actions.onBack,
                     size = 44.dp,
                 ) {
-                    SfIcon(
-                        systemName = "chevron.left",
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.ChevronLeft,
                         contentDescription = "返回",
-                        size = 20.dp,
+                        size = 17.dp,
+                        weight = SfGlyphWeight.Semibold,
                         tint = BandSpinColors.LabelPrimary,
                     )
                 }
@@ -387,10 +391,11 @@ fun BandSpinTokenScreen(
             contentAlignment = Alignment.Center,
         ) {
             OnboardingHaloEmblem {
-                SfIcon(
-                    systemName = "link",
+                BandSpinSfIcon(
+                    symbol = BandSpinSfSymbol.Link,
                     contentDescription = null,
-                    size = 44.dp,
+                    size = 42.dp,
+                    weight = SfGlyphWeight.Medium,
                     tint = BandSpinColors.Blue,
                 )
             }

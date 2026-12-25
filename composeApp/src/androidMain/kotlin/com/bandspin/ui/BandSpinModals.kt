@@ -38,6 +38,7 @@ import com.bettermifitness.sync.ui.login.LoginViewModel
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import com.mifitness.miclient.auth.OtpChannel
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
@@ -137,6 +138,7 @@ fun AddControlCenterTileAlert(
                     systemName = "wifi",
                     contentDescription = null,
                     size = 16.dp,
+                    weight = FontWeight.SemiBold,
                     tint = BandSpinColors.LabelSecondary,
                 )
                 Text(
@@ -162,6 +164,7 @@ fun AddControlCenterTileAlert(
                     systemName = "arrow.trianglehead.2.clockwise",
                     contentDescription = null,
                     size = 16.dp,
+                    weight = FontWeight.SemiBold,
                     tint = Color.White,
                 )
                 Text(
@@ -345,8 +348,7 @@ fun EditConnectionTokenSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(BandSpinColors.GroupedBackground)
-                .padding(horizontal = 18.dp, vertical = 4.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
         ) {
             SheetHeaderBar(
                 title = "连接口令",
@@ -433,8 +435,7 @@ fun BrowserLoginPageSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(BandSpinColors.GroupedBackground)
-                .padding(horizontal = 18.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
         ) {
             SheetHeaderBar(
                 title = "浏览器登录",
@@ -465,10 +466,11 @@ fun BrowserLoginPageSheet(
                     onClick = onOpenXiaomiLoginInBrowser,
                     leading = {
                         SquircleRowBadge(palette = RowBadgePalette.Blue) {
-                            SfIcon(
-                                systemName = "safari.fill",
+                            BandSpinSfIcon(
+                                symbol = BandSpinSfSymbol.Globe,
                                 contentDescription = null,
-                                size = 21.dp,
+                                size = 20.dp,
+                                weight = SfGlyphWeight.Regular,
                                 tint = Color.White,
                             )
                         }
@@ -478,6 +480,7 @@ fun BrowserLoginPageSheet(
                             systemName = "arrow.up.right",
                             contentDescription = null,
                             size = 15.dp,
+                            weight = FontWeight.SemiBold,
                             tint = BandSpinColors.LabelTertiary,
                         )
                     },
@@ -551,12 +554,13 @@ private fun SheetHeaderBar(
     ) {
         GlasmioIconButton(
             onClick = onCancel,
-            size = 40.dp,
+            size = 44.dp,
         ) {
-            SfIcon(
-                systemName = "xmark",
+            BandSpinSfIcon(
+                symbol = BandSpinSfSymbol.Xmark,
                 contentDescription = "关闭",
-                size = 16.dp,
+                size = 16.5.dp,
+                weight = SfGlyphWeight.Semibold,
                 tint = BandSpinColors.LabelPrimary,
             )
         }
@@ -567,33 +571,37 @@ private fun SheetHeaderBar(
             color = BandSpinColors.LabelPrimary,
         )
 
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .then(
-                    if (confirmEnabled) {
-                        Modifier.shadow(
-                            elevation = 6.dp,
-                            shape = CircleShape,
-                            spotColor = Color(0x590088FF),
-                        )
-                    } else {
-                        Modifier
-                    },
+        if (confirmEnabled) {
+            GlasmioIconButton(
+                onClick = onConfirm,
+                size = 44.dp,
+                emphasis = GlassEmphasis.Prominent,
+                navigationSurfaceColor = BandSpinColors.Blue,
+            ) {
+                BandSpinSfIcon(
+                    symbol = BandSpinSfSymbol.Checkmark,
+                    contentDescription = "完成",
+                    size = 17.5.dp,
+                    weight = SfGlyphWeight.Semibold,
+                    tint = Color.White,
                 )
-                .clip(CircleShape)
-                .background(
-                    if (confirmEnabled) BandSpinColors.Blue else Color(0x29787880),
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x1F787880)),
+                contentAlignment = Alignment.Center,
+            ) {
+                BandSpinSfIcon(
+                    symbol = BandSpinSfSymbol.Checkmark,
+                    contentDescription = "完成",
+                    size = 17.5.dp,
+                    weight = SfGlyphWeight.Semibold,
+                    tint = Color(0x573C3C43),
                 )
-                .clickable(enabled = confirmEnabled, role = Role.Button, onClick = onConfirm),
-            contentAlignment = Alignment.Center,
-        ) {
-            SfIcon(
-                systemName = "checkmark",
-                contentDescription = "完成",
-                size = 17.dp,
-                tint = Color.White.copy(alpha = if (confirmEnabled) 1f else 0.88f),
-            )
+            }
         }
     }
 }

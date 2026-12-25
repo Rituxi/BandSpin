@@ -18,3 +18,10 @@
     public static int d(...);
     public static int i(...);
 }
+
+# BandSpin: keep kotlinx.serialization generated serializers & Glasmio SF symbol runtime models
+-keepclassmembers class com.bandspin.relay.** {
+    *** Companion;
+}
+-keep class com.bandspin.relay.**$$serializer { *; }
+-keep class com.nevoit.sfcompose.** { *; }
