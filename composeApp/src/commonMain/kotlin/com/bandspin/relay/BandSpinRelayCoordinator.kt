@@ -40,28 +40,37 @@ class BandSpinRelayCoordinator(
     val isRelaying: StateFlow<Boolean> = busy
 
     override suspend fun afterSync(accountId: String) = withContext(Dispatchers.IO) {
-        flushMutex.withLock {
-            if (accountId.isBlank() || session.activeUserIdOrNull != accountId) return@withLock
+        flushMutex.withLock { relayAfterSync(accountId, skipWhenNoRemote = false) }
+    }
+
+    override suspend fun afterSyncWithoutChanges(accountId: String) = withContext(Dispatchers.IO) {
+        flushMutex.withLock { relayAfterSync(accountId, skipWhenNoRemote = true) }
+    }
+
+    private suspend fun relayAfterSync(accountId: String, skipWhenNoRemote: Boolean) {
+        if (accountId.isBlank() || session.activeUserIdOrNull != accountId) return
+        try {
+            val account = ledgerStore.currentData().account(accountId)
+            if (skipWhenNoRemote &&
+                account.parsedToken !is ParsedConnectionToken.RemoteEndpoint &&
+                account.pendingDates.isEmpty()
+            ) return
             busy.value = true
             try {
-                val account = ledgerStore.currentData().account(accountId)
-                try {
-                    flush(accountId, account)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    ledgerStore.updateIfCurrent(accountId, account.revision) {
-                        it.copy(lastRelayError = "本机数据整理失败")
-                    }
-                }
+                flush(accountId, account)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // A failed preferences read/write must not change the source sync outcome.
+                ledgerStore.updateIfCurrent(accountId, account.revision) {
+                    it.copy(lastRelayError = "本机数据整理失败")
+                }
             } finally {
                 busy.value = false
             }
-            Unit
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A failed preferences read/write must not change the source sync outcome.
         }
     }
 

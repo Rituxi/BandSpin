@@ -164,6 +164,19 @@ class RelayIntegrationTest {
     }
 
     @Test
+    fun emptySourceRunSkipsLocalAggregationUntilRemoteIsConfigured() = exercise {
+        insert("a", 321)
+        relay.afterSyncWithoutChanges("a")
+        assertEquals(0, ledger.currentData().account("a").lastAggregatedDays)
+        assertTrue(requests.isEmpty())
+
+        ledger.saveConnectionToken("a", ENDPOINT_A)
+        relay.afterSyncWithoutChanges("a")
+        assertEquals(1, ledger.currentData().account("a").lastAggregatedDays)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun legacyEndpointIsNeverAssumedToBelongToTheCurrentAccount() = exercise {
         val oldKey = stringPreferencesKey("bandspin_connection_token")
         prefs.edit {
