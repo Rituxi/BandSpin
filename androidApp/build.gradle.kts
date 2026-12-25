@@ -62,7 +62,6 @@ android {
     }
 
     val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-    val bundledBandSpinKeystore = file("bandspin-release.jks")
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
@@ -77,13 +76,6 @@ android {
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
             }
-        } else if (bundledBandSpinKeystore.exists()) {
-            create("release") {
-                storeFile = bundledBandSpinKeystore
-                storePassword = "bandspin2027"
-                keyAlias = "bandspin"
-                keyPassword = "bandspin2027"
-            }
         }
     }
     buildTypes {
@@ -94,7 +86,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (!releaseKeystorePath.isNullOrBlank() || bundledBandSpinKeystore.exists()) {
+            if (!releaseKeystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -117,7 +109,7 @@ android {
  * shards in `assets/glasmio/sfcompose/`. Android's `isShrinkResources` only shrinks `res/` and
  * leaves `assets/` untouched. This cacheable AGP artifact transform repacks ONLY the symbols
  * actually used by BandSpin and Glasmio UI (~0.4 MB) into `0.sfc` + `index.sfc` + `names.sfc`,
- * cutting >70 MB from the final APK while preserving 100% Liquid Glass & variable-weight glyphs.
+ * retaining the aliases and right-to-left variants that refer to the selected symbols.
  */
 @CacheableTask
 abstract class TrimSfComposeAssetsTask : DefaultTask() {
@@ -136,7 +128,7 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
         outRoot.deleteRecursively()
         outRoot.mkdirs()
 
-        val sfRelPath = "glasmio${File.separator}sfcompose"
+        val sfRelPath = "glasmio${File.separator}sfcompose${File.separator}"
         inRoot.walkTopDown().forEach { src ->
             if (src.isFile) {
                 val rel = src.relativeTo(inRoot).path
@@ -151,11 +143,11 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
         val inSfDir = File(inRoot, "glasmio/sfcompose")
         val indexFile = File(inSfDir, "index.sfc")
         val namesFile = File(inSfDir, "names.sfc")
-        if (!indexFile.isFile || !namesFile.isFile) return
+        check(indexFile.isFile && namesFile.isFile) { "Missing Glasmio symbol assets" }
 
         val namesLines = gunzipLines(namesFile)
         val indexLines = gunzipLines(indexFile)
-        if (indexLines.isEmpty()) return
+        check(indexLines.firstOrNull() == "GSFC1") { "Unsupported Glasmio symbol index" }
 
         val aliasToCanonical = HashMap<String, String>(namesLines.size)
         for (line in namesLines) {
@@ -167,12 +159,8 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
             }
         }
 
-        val retainedCanonicals = HashSet<String>()
-        for (symbol in RETAINED_SF_SYMBOLS) {
-            val canon = aliasToCanonical[symbol] ?: symbol
-            retainedCanonicals.add(canon)
-            retainedCanonicals.add("$canon.rtl")
-        }
+        val required = RETAINED_SF_SYMBOLS.mapTo(mutableSetOf()) { aliasToCanonical[it] ?: it }
+        val retainedCanonicals = required + required.map { "$it.rtl" }
 
         val outSfDir = File(outRoot, "glasmio/sfcompose").apply { mkdirs() }
         val shardCache = HashMap<Int, ByteArray>()
@@ -196,6 +184,7 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
                 null
             }
             if (!isMetadata && canonName !in retainedCanonicals) continue
+            if (canonName != null) required.remove(canonName)
 
             val shardId = parts[1].toInt()
             val offset = parts[2].toInt()
@@ -208,6 +197,7 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
             newIndexLines.add("$entryPath\t0\t$newOffset\t$length")
         }
 
+        check(required.isEmpty()) { "Glasmio symbols missing from the APK: $required" }
         val newNamesLines = namesLines.filter { line ->
             val tab = line.indexOf('\t')
             val canon = if (tab >= 0) line.substring(tab + 1) else line

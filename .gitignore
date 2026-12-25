@@ -16,6 +16,13 @@ local.properties
 *.apk
 *.aab
 *.ap_
+# Release keys stay outside the repository. The Android debug key is public.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk.idsig
+!androidApp/debug.keystore
 
 # iOS / Xcode
 iosApp/iosApp.xcodeproj/xcuserdata/
