@@ -177,6 +177,22 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun emptyCompletedRun_notifiesRelayForExistingLocalData() = runBlocking {
+        val session = FakeSession(true).apply { activeUserId = "111" }
+        val completions = mutableListOf<String>()
+        val outcome = coordinator(
+            prefs = FakePrefs(),
+            token = "t",
+            session = session,
+            runner = FakeSyncRunner(),
+            completionListener = SyncCompletionListener { completions += it },
+        ).run(requestHealthPermissions = false)
+
+        assertEquals(SyncOutcome.Skipped, outcome)
+        assertEquals(listOf("111"), completions)
+    }
+
+    @Test
     fun backgroundRun_recordsBackgroundKeysOnly() = runBlocking {
         val prefs = FakePrefs()
         val runner = FakeSyncRunner(

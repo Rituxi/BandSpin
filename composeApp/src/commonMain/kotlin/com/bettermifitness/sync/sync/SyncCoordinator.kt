@@ -136,9 +136,7 @@ class SyncCoordinator(
                     internal = internal,
                     autoSync = requireAutoSync && !userInitiated,
                 )
-                if (outcome is SyncOutcome.Success || outcome is SyncOutcome.PartialSuccess) {
-                    internal.boundAccountId?.let { completionListener?.afterSync(it) }
-                }
+                internal.completionAccountId?.let { completionListener?.afterSync(it) }
             }
             return outcome
         } finally {
@@ -359,6 +357,17 @@ class SyncCoordinator(
                 authFailure = result.hadAuthFailure,
                 definitiveAuthFailure = result.hadDefinitiveAuthFailure,
                 boundAccountId = boundAccountId,
+                // An empty result still means the local sync runner completed.
+                // Relay again so pending dates and a newly configured endpoint
+                // can drain from the existing local store. Session fences and
+                // actual success paths are handled by the same bound account.
+                completionAccountId = boundAccountId.takeIf {
+                    !result.sessionChanged &&
+                        session.activeUserIdOrNull == boundAccountId &&
+                        (outcome is SyncOutcome.Success ||
+                            outcome is SyncOutcome.PartialSuccess ||
+                            outcome is SyncOutcome.Skipped)
+                },
             )
         } catch (e: CancellationException) {
             throw e
@@ -540,4 +549,5 @@ private data class InternalRun(
     val authFailure: Boolean = false,
     val definitiveAuthFailure: Boolean = false,
     val boundAccountId: String? = null,
+    val completionAccountId: String? = null,
 )
