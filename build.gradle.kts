@@ -25,7 +25,7 @@ detekt {
 }
 
 tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
-    jvmTarget = "17"
+    jvmTarget = "21"
     reports {
         html.required.set(true)
         checkstyle.required.set(false)

@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- History backfill foreground service + progress / Live Update -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -63,7 +64,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Better Mi Fitness Sync"
+        android:label="@string/bandspin_app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.BetterMiFitnessSync"
         android:enableOnBackInvokedCallback="true"
@@ -74,7 +75,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="Better Mi Fitness Sync"
+            android:label="@string/bandspin_app_name"
             android:theme="@style/Theme.BetterMiFitnessSync.Splash"
             android:windowSoftInputMode="adjustResize">
             <meta-data
@@ -102,7 +103,7 @@
         <service
             android:name=".SyncTileService"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_qs_bandspin_sync"
             android:label="@string/sync_now_tile"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

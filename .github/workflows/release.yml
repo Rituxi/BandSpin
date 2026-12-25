@@ -17,6 +17,7 @@ concurrency:
 jobs:
   build-and-publish:
     name: Build and publish
+    if: github.repository == 'ilyasaftr/better-mi-fitness-sync'
     uses: ./.github/workflows/build-release-artifacts.yml
     permissions:
       contents: write

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="bandspin_app_name">BandSpin</string>
     <string name="sync_now_shortcut_short">Sync now</string>
-    <string name="sync_now_shortcut_long">Sync Mi Fitness data now</string>
-    <string name="sync_now_tile">Sync now</string>
+    <string name="sync_now_shortcut_long">Sync wearable health data now</string>
+    <string name="sync_now_tile">Health Sync</string>
     <string name="sync_now_tile_syncing">Syncing…</string>
 </resources>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#112A4C</color>
+    <color name="ic_launcher_background">#0088FF</color>
     <color name="ic_launcher_foreground">#FFFFFF</color>
+    <color name="bandspin_splash_background">#FFFFFF</color>
 </resources>

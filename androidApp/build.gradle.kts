@@ -27,8 +27,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.bettermifitness.sync"
-        minSdk = 28
+        applicationId = "com.bandspin.sync"
+        minSdk = 31
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
@@ -39,8 +39,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     // Release builds use the private release key when its environment
@@ -48,6 +48,7 @@ android {
     // F-Droid and local builds, the release APK is left unsigned so the
     // builder can sign it with its own key.
     val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val bundledBandSpinKeystore = file("bandspin-release.jks")
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
@@ -62,6 +63,13 @@ android {
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
             }
+        } else if (bundledBandSpinKeystore.exists()) {
+            create("release") {
+                storeFile = bundledBandSpinKeystore
+                storePassword = "bandspin2027"
+                keyAlias = "bandspin"
+                keyPassword = "bandspin2027"
+            }
         }
     }
     buildTypes {
@@ -72,7 +80,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (!releaseKeystorePath.isNullOrBlank()) {
+            if (!releaseKeystorePath.isNullOrBlank() || bundledBandSpinKeystore.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -105,7 +113,7 @@ tasks.whenTaskAdded {
 // AGP 9 built-in Kotlin: configure JVM target without kotlin-android plugin.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 

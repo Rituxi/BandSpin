@@ -5,6 +5,8 @@ import com.bettermifitness.sync.diagnostics.AppLog
 import com.bettermifitness.sync.diagnostics.LogCategory
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.bandspin.di.bandSpinModule
+import com.bandspin.relay.BandSpinRelayCoordinator
 import com.bettermifitness.sync.data.MiSessionManager
 import com.bettermifitness.sync.data.preferences.TokenStore
 import com.bettermifitness.sync.data.preferences.isManualSyncEpochCurrent
@@ -69,6 +71,7 @@ class MiSyncWorker(
                 waitForLock = userInitiated,
             )
             AppLog.info(LogCategory.BACKGROUND, "background sync finished: $outcome")
+            KoinPlatform.getKoin().getOrNull<BandSpinRelayCoordinator>()?.flushAfterSync(outcome)
             when (outcome) {
                 SyncOutcome.Success,
                 is SyncOutcome.PartialSuccess,
@@ -119,7 +122,7 @@ class MiSyncWorker(
         if (GlobalContext.getOrNull() == null) {
             // Application should have started Koin; defensive for edge process starts.
             com.bettermifitness.sync.di.provideAndroidContext(applicationContext)
-            initKoin()
+            initKoin(extraModules = listOf(bandSpinModule()))
         }
     }
 

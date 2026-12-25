@@ -28,9 +28,9 @@ kotlin {
                 minorApiLevel = 2
             }
         }
-        minSdk = 28
+        minSdk = 31
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
+            jvmTarget.set(JvmTarget.JVM_21)
         }
         // Required so androidMain/res drawables pack into the Android library.
         androidResources {
@@ -126,6 +126,7 @@ kotlin {
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.lifecycle.process)
             implementation(libs.sqldelight.android.driver)
+            implementation(libs.glasmio.ui)
         }
 
         iosMain.dependencies {

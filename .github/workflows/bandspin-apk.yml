@@ -1,0 +1,156 @@
+name: Build BandSpin APK
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - "LICENSE.*"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: bandspin-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  JAVA_VERSION: "21"
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  GRADLE_OPTS: >-
+    -Dorg.gradle.daemon=false
+    -Dorg.gradle.parallel=true
+    -Dorg.gradle.caching=true
+    -Dkotlin.daemon.jvm.options=-Xmx2g
+
+jobs:
+  bandspin-android-apk:
+    name: BandSpin Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          source scripts/resolve-version.sh
+          # Monotonic versionCode across all Fork pushes / Sync fork builds so
+          # Android always allows 1-tap in-place upgrade without uninstalling.
+          VERSION_CODE=$(( 10000000 + GITHUB_RUN_NUMBER ))
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "is_tag_release=$IS_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "Resolved BandSpin VERSION_NAME=$VERSION_NAME VERSION_CODE=$VERSION_CODE (run #$GITHUB_RUN_NUMBER)"
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-cleanup: on-success
+
+      - name: Cache Android SDK 37.2
+        id: cache-android-sdk
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-37.2
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/licenses
+          key: bandspin-android-sdk-37.2-bt-37.0.0-v1
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Accept licenses + install platform 37.2
+        if: steps.cache-android-sdk.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Accept licenses (cache hit)
+        if: steps.cache-android-sdk.outputs.cache-hit == 'true'
+        run: yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Detekt static analysis
+        run: ./gradlew detekt --stacktrace --build-cache --configuration-cache
+
+      - name: Unit tests (miclient + composeApp host)
+        run: ./gradlew :miclient:androidTest :composeApp:testAndroidHostTest --stacktrace --build-cache --configuration-cache
+
+      - name: Assemble signed Release BandSpin APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/custom-release.keystore"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/custom-release.keystore"
+          fi
+          ./gradlew :androidApp:assembleRelease \
+            -PversionName=${{ env.VERSION_NAME }} \
+            -PversionCode=${{ env.VERSION_CODE }} \
+            --stacktrace --build-cache --configuration-cache
+
+      - name: Stage & verify APK signature
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK=$(find androidApp/build/outputs/apk/release -name "*.apk" | head -1)
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
+          cp "$APK" "dist/BandSpin.apk"
+          ls -lh dist/
+
+      - name: Upload BandSpin APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: BandSpin-android-apk
+          path: dist/BandSpin.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish direct-download APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="BandSpin ${{ steps.version.outputs.version_name }}"
+          else
+            TAG="latest-build"
+            TITLE="BandSpin 最新云端构建版 (${{ steps.version.outputs.version_name }} #${GITHUB_RUN_NUMBER})"
+            git tag -f "$TAG" "$GITHUB_SHA"
+            git push -f origin "refs/tags/$TAG"
+          fi
+          {
+            echo "### BandSpin Android 安装包（GitHub Actions 自动构建）"
+            echo ""
+            echo "- 手机浏览器直接点击下方 **\`BandSpin.apk\`** 即可下载安装（无需解压 \`.zip\`）。"
+            echo "- 永久最新直链：https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/BandSpin.apk"
+            echo "- 采用固定正式证书签名且 \`versionCode\` 随每次云端构建自动递增，后续点击 **\`Sync fork\`** 同步上游更新后构建的新包可直接**覆盖升级安装**，无损保留已登录的小米账号与连接口令。"
+          } > release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/BandSpin.apk --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md --prerelease=false --latest
+          else
+            gh release create "$TAG" dist/BandSpin.apk --title "$TITLE" --notes-file release-notes.md --latest
+          fi

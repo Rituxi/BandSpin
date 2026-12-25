@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   auto-close:
+    if: github.repository == 'ilyasaftr/better-mi-fitness-sync'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v9
