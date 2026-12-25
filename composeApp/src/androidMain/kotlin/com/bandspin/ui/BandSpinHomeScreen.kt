@@ -77,9 +77,7 @@ data class HomeScreenActions(
     val onLongPressSyncCaption: (() -> Unit)? = null,
 )
 
-/**
- * 第 4 页：同步主页（`#F2F2F7` 分组灰底 · 右上角液态下拉菜单 · 无底板大尺寸三阶腕表状态大卡 · 液态玻璃立即同步按钮 · 三行聚合列表）。
- */
+/** 同步主页。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BandSpinHomeScreen(

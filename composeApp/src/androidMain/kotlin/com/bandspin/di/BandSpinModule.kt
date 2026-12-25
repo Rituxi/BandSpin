@@ -52,7 +52,7 @@ fun bandSpinModule(): Module = module {
 
     single<SyncCompletionListener> { get<BandSpinRelayCoordinator>() }
 
-    // Keep the upstream writer and deleter. Only the local sync gate is optional.
+    // 保留上游写入器和删除器，仅让本机同步门控可选。
     single { OptionalHealthStore(delegate = get(), ledgerStore = get()) }
     single<HealthWeightReader> { get<OptionalHealthStore>() }
     single<HealthAvailability> { get<OptionalHealthStore>() }

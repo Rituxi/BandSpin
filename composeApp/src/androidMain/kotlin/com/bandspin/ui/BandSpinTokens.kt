@@ -23,9 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.shapes.Capsule
 
-/**
- * Apple iOS 27 HIG 标准色彩语义令牌（严格对齐定稿设计规范）。
- */
+/** UI 颜色令牌。 */
 object BandSpinColors {
     val PlainBackground = Color(0xFFFFFFFF)
     val GroupedBackground = Color(0xFFF2F2F7)
@@ -55,9 +53,7 @@ object BandSpinColors {
     val BadgeGrayBottom = Color(0xFF838388)
 }
 
-/**
- * Apple iOS 27 HIG 标准整数号字阶体系（中文零负字距，强调态统一使用 Semibold 600）。
- */
+/** UI 字体样式。 */
 object BandSpinTypography {
     val Title1 = TextStyle(
         fontSize = 28.sp,
@@ -128,9 +124,7 @@ object BandSpinTypography {
     )
 }
 
-/**
- * 将手机号、邮箱或小米 ID 脱敏展示在主页与副标题中。
- */
+/** 脱敏显示账号标识。 */
 fun maskAccountDisplay(raw: String?): String {
     val trimmed = raw?.trim().orEmpty()
     if (trimmed.isEmpty()) return "已登录"
@@ -151,9 +145,7 @@ fun maskAccountDisplay(raw: String?): String {
     }
 }
 
-/**
- * 顶部悬浮轻量胶囊提示条（iOS 27 Dynamic Island 风格状态提示）。
- */
+/** 顶部提示条。 */
 @Composable
 fun BandSpinToastHost(
     message: String?,

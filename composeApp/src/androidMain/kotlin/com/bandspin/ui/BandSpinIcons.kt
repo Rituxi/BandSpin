@@ -37,11 +37,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * 原版 Apple SF Symbols 光学字重档位。
- * 在保持 SF Pro 圆润笔端（Round Cap / Round Join）几何特征的前提下，
- * 通过原生 Skia `FILL_AND_STROKE` 单次通道融合生成与 iOS 27 工具栏一致的 Semibold / Bold 饱满笔画。
- */
+/** 图标笔画参数。 */
 enum class SfGlyphWeight(val extraUnits: Float) {
     Regular(0f),
     Medium(36f),
@@ -49,10 +45,7 @@ enum class SfGlyphWeight(val extraUnits: Float) {
     Bold(108f),
 }
 
-/**
- * 提取自 SF Symbols 官方矢量轮廓（`sfsymbols.rakibulism.space`）的核心符号库。
- * 同步即时渲染，彻底消除异步加载闪烁、Material 图标回退以及默认 Regular 字重过细问题。
- */
+/** BandSpin 使用的图标路径。 */
 enum class BandSpinSfSymbol(
     val vbX: Float,
     val vbY: Float,
@@ -183,9 +176,7 @@ enum class BandSpinSfSymbol(
     ),
 }
 
-/**
- * 原版 Apple SF Symbols 矢量图标组件（零异步闪烁、支持 iOS 27 HIG Semibold/Bold 光学笔画加粗）。
- */
+/** SF Symbols 图标组件。 */
 @Composable
 fun BandSpinSfIcon(
     symbol: BandSpinSfSymbol,
@@ -306,10 +297,7 @@ private fun CircleCutoutSfIcon(
     }
 }
 
-/**
- * Apple iOS 27 引导页双环点阵光晕徽章（16 外环微点 + 12 内环微点）。
- * 支持可选的静默长按回调（供开发者在无账号时直接进入 UI 交互预览模式）。
- */
+/** 登录页徽章，支持长按进入预览。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OnboardingHaloEmblem(
@@ -368,12 +356,7 @@ fun OnboardingHaloEmblem(
     }
 }
 
-/**
- * Apple SF Symbol `applewatch.radiowaves.left.and.right` 三阶透明度层次渲染（Hierarchical Rendering）：
- * - 表体与表盘镂空：100% 不透明度（EvenOdd 填充）
- * - 内层近场电波：60% 不透明度
- * - 外层远场电波：32% 不透明度
- */
+/** 手表无线波纹图标。 */
 @Composable
 fun HierarchicalWatchWavesIcon(
     tint: Color,
@@ -410,9 +393,7 @@ fun HierarchicalWatchWavesIcon(
     }
 }
 
-/**
- * Apple SF Symbol `person.2.fill` 双阶蓝色层次隐私徽标（前景人物 100%，后景人物 45%）。
- */
+/** 隐私说明图标。 */
 @Composable
 fun HierarchicalPrivacyPeopleIcon(
     tint: Color = BandSpinColors.Blue,
@@ -451,9 +432,7 @@ enum class RowBadgePalette {
     Gray,
 }
 
-/**
- * iOS 设置列表行左侧 `36×36.dp` 连续曲率圆角（`11.5.dp`）渐变底色徽章。
- */
+/** 设置列表图标。 */
 @Composable
 fun SquircleRowBadge(
     palette: RowBadgePalette,
@@ -484,9 +463,7 @@ fun SquircleRowBadge(
     )
 }
 
-/**
- * 原生 iOS 8 辐条菊花加载指示器。
- */
+/** 加载指示器。 */
 @Composable
 fun IosActivitySpinner(
     modifier: Modifier = Modifier,

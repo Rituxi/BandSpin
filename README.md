@@ -30,4 +30,4 @@ eb42967d6f68e7d833eaa6427a40a1226578d1e09430518daf590ddb33f6e3a1
 
 BandSpin 基于 [Better Mi Fitness Sync](https://github.com/ilyasaftr/better-mi-fitness-sync) 独立维护，沿用 [MIT 许可](LICENSE)。小米协议、账号和本地记录库复用上游实现。BandSpin 的 [Android 界面与集成](composeApp/src/androidMain/kotlin/com/bandspin) 和 [日包处理](composeApp/src/commonMain/kotlin/com/bandspin/relay) 独立组织。本仓库当前仅发布 Android APK。
 
-构建使用 JDK 21、Android SDK 37.2 和仓库内的 Gradle Wrapper。[Android 工作流](.github/workflows/bandspin-apk.yml) 在发布前执行静态检查、单元测试和安装包校验。签名在独立环境完成，仓库只保存公开的证书轮换证明。
+构建使用 JDK 21、Android SDK 37 和仓库内的 Gradle Wrapper。[Android 工作流](.github/workflows/bandspin-apk.yml) 在发布前执行静态检查、单元测试和安装包校验。签名在独立环境完成，仓库只保存公开的证书轮换证明。

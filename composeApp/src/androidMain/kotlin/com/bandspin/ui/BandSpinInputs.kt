@@ -62,9 +62,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 
-/**
- * 登录页无描边柔灰双行账号密码输入组（`26.dp` 连续曲率圆角）。
- */
+/** 账号和密码输入组。 */
 @Composable
 fun SoftGroupedCredentialsCard(
     account: String,
@@ -211,9 +209,7 @@ fun SoftGroupedCredentialsCard(
     }
 }
 
-/**
- * iOS 27 原生 6 位验证码槽位输入（无蓝色外框、无发光阴影，仅轻微灰底提亮 + 内部闪烁细竖光标）。
- */
+/** 六位验证码输入。 */
 @Composable
 fun BorderlessOtpInput(
     code: String,
@@ -328,9 +324,7 @@ fun BorderlessOtpInput(
     }
 }
 
-/**
- * 图形验证码双层柔灰卡片（支持真实小米图片字节渲染 + 液态玻璃刷新按钮）。
- */
+/** 图形验证码输入。 */
 @Composable
 fun SoftCaptchaCard(
     captchaBytes: ByteArray?,
@@ -461,11 +455,7 @@ fun SoftCaptchaCard(
     }
 }
 
-/**
- * 连接口令与浏览器回调链接共用的 `54.dp` 全圆角胶囊输入框。
- * - 在纯白引导页使用柔灰底色（`pureWhiteSurface = false`）+ 纯白浮起「粘贴」胶囊；
- * - 在 `#F2F2F7` 分组表单中使用纯白底色（`pureWhiteSurface = true`）+ 浅蓝底色「粘贴」胶囊。
- */
+/** 连接口令和浏览器回调地址输入。 */
 @Composable
 fun TokenPillField(
     value: String,
@@ -614,10 +604,7 @@ private fun InlinePastePill(
     }
 }
 
-/**
- * 底部主行动点液态玻璃胶囊大按钮（启用态采用 Glasmio Prominent `#0088FF` 液态玻璃材质与按压弹性形变；
- * 禁用态采用 iOS 27 标准浅灰无阴影静默态）。
- */
+/** 主操作按钮。 */
 @Composable
 fun BandSpinPrimaryCapsuleButton(
     text: String,

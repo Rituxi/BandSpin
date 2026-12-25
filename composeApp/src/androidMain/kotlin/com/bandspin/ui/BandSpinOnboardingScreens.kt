@@ -85,9 +85,7 @@ data class TokenScreenActions(
     val onSkipForLater: () -> Unit,
 )
 
-/**
- * 第 1 页：登录小米账号（纯白画布 · 双环点阵层次感腕表徽章 · 柔灰无描边双行输入 · 苹果双人本地隐私说明）。
- */
+/** 登录页面。 */
 @Composable
 fun BandSpinLoginScreen(
     state: LoginScreenState,
@@ -197,9 +195,7 @@ fun BandSpinLoginScreen(
     }
 }
 
-/**
- * 第 2 页：安全验证（兼顾 6 位无外框无发光验证码槽位 与 图形字符验证码）。
- */
+/** 验证页面。 */
 @Composable
 fun BandSpinVerifyScreen(
     state: VerifyScreenState,
@@ -328,9 +324,7 @@ fun BandSpinVerifyScreen(
     }
 }
 
-/**
- * 第 3 页：连接口令（支持剪贴板自动识别一键粘贴开启，并提供「稍后配置」直通同步主页以便提前预览与本地同步）。
- */
+/** 连接口令页面。 */
 @Composable
 fun BandSpinTokenScreen(
     state: TokenScreenState,

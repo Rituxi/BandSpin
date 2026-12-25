@@ -56,9 +56,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioSheetSurface
 import io.github.neoruaa.glasmio.ui.GlasmioSheetValue
 import io.github.neoruaa.glasmio.ui.rememberGlasmioSheetState
 
-/**
- * 弹窗规范 2A：iOS 27 居中液态玻璃 Alert —— 退出小米账号确认（左右并排双胶囊）。
- */
+/** 退出账号确认弹窗。 */
 @Composable
 fun LogoutConfirmAlert(
     visible: Boolean,
@@ -86,9 +84,7 @@ fun LogoutConfirmAlert(
     )
 }
 
-/**
- * 弹窗规范 2B：iOS 27 居中液态玻璃 Alert —— 添加到控制中心（带双磁贴微缩视觉预览 + 左右并排双胶囊）。
- */
+/** 控制中心磁贴弹窗。 */
 @Composable
 fun AddControlCenterTileAlert(
     visible: Boolean,
@@ -179,9 +175,7 @@ fun AddControlCenterTileAlert(
     }
 }
 
-/**
- * 弹窗规范 3：iOS 27 底部悬浮液态玻璃操作表（Floating Liquid Glass Action Sheet）—— 验证码遇到问题。
- */
+/** 验证码帮助操作表。 */
 @Composable
 fun OtpHelpActionSheet(
     visible: Boolean,
@@ -317,9 +311,7 @@ private fun ActionSheetCapsuleButton(
     }
 }
 
-/**
- * 弹窗规范 4A：iOS 27 半高模态表单（Half-Detent `#F2F2F7` Form Sheet）—— 编辑连接口令。
- */
+/** 连接口令编辑弹窗。 */
 @Composable
 fun EditConnectionTokenSheet(
     visible: Boolean,
@@ -410,9 +402,7 @@ fun EditConnectionTokenSheet(
     }
 }
 
-/**
- * 弹窗规范 4B：iOS 27 全高分组模态表单（Full-Height `#F2F2F7` Page Sheet）—— 浏览器登录兜底。
- */
+/** 浏览器登录兜底弹窗。 */
 @Composable
 fun BrowserLoginPageSheet(
     visible: Boolean,

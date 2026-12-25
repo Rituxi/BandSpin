@@ -6,7 +6,7 @@ import com.bettermifitness.sync.health.HealthStore
 import com.bettermifitness.sync.health.HealthWriter
 import kotlinx.coroutines.CancellationException
 
-/** Local sync is available without Health Connect. The legacy UI keeps its own permission flow. */
+/** 未授权 Health Connect 时仍可完成本机同步。 */
 class OptionalHealthStore(
     private val delegate: HealthWriter,
     private val ledgerStore: DeliveryLedgerStore,

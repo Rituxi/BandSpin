@@ -22,9 +22,7 @@ import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * 离线 UI 交互预览流（长按第 1 页顶部腕表徽章进入，无需真实小米账号与云端服务即可体验四屏与全部六款 HIG 弹窗）。
- */
+/** 离线预览流程，不访问小米服务。 */
 @Composable
 internal fun BandSpinOfflinePreviewFlow(
     onExitPreview: () -> Unit,
@@ -36,7 +34,7 @@ internal fun BandSpinOfflinePreviewFlow(
     val scope = rememberCoroutineScope()
 
     var screen by remember { mutableStateOf(ActiveScreen.Login) }
-    // Deliberately obvious, non-credential preview values. This flow never calls Xiaomi.
+    // 预览流程只使用示例值，不访问小米服务。
     var account by remember { mutableStateOf("preview-account") }
     var password by remember { mutableStateOf("preview-password") }
     var isCaptcha by remember { mutableStateOf(false) }

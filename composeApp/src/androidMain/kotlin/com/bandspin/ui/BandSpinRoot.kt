@@ -100,9 +100,7 @@ private data class LiveScaffoldCallbacks(
     val onCopyLatestPacketSample: () -> Unit,
 )
 
-/**
- * BandSpin 根界面：默认呈现 iOS 27 HIG 液态玻璃四屏界面，支持随时切换上游原版界面或进入离线 UI 预览流。
- */
+/** BandSpin 主界面。 */
 @Composable
 fun BandSpinRoot() {
     val ledgerStore = koinInject<DeliveryLedgerStore>()
