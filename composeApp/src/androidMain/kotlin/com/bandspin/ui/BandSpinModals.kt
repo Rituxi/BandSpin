@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bandspin.relay.token.ConnectionTokenCodec
@@ -127,17 +128,18 @@ fun AddControlCenterTileAlert(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .clip(tileShape)
-                    .background(Color.White.copy(alpha = 0.84f))
-                    .padding(horizontal = 10.dp),
+                    .background(Color.White.copy(alpha = 0.86f))
+                    .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 SfIcon(
                     systemName = "wifi",
                     contentDescription = null,
-                    size = 16.dp,
+                    size = 22.dp,
+                    fontSize = 17.sp,
                     weight = FontWeight.SemiBold,
                     tint = BandSpinColors.LabelSecondary,
                 )
@@ -152,20 +154,18 @@ fun AddControlCenterTileAlert(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .shadow(elevation = 6.dp, shape = tileShape, spotColor = Color(0x660088FF))
                     .clip(tileShape)
                     .background(BandSpinColors.Blue)
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                SfIcon(
-                    systemName = "arrow.trianglehead.2.clockwise",
-                    contentDescription = null,
-                    size = 16.dp,
-                    weight = FontWeight.SemiBold,
+                HierarchicalWatchWavesIcon(
                     tint = Color.White,
+                    width = 27.dp,
+                    height = 19.dp,
                 )
                 Text(
                     text = "健康同步",
@@ -469,7 +469,7 @@ fun BrowserLoginPageSheet(
                             BandSpinSfIcon(
                                 symbol = BandSpinSfSymbol.Globe,
                                 contentDescription = null,
-                                size = 20.dp,
+                                size = 21.5.dp,
                                 weight = SfGlyphWeight.Regular,
                                 tint = Color.White,
                             )

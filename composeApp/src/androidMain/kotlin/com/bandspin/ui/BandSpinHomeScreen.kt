@@ -315,7 +315,7 @@ private fun HomeGroupedSettingsCard(
                     BandSpinSfIcon(
                         symbol = BandSpinSfSymbol.Switch2,
                         contentDescription = null,
-                        size = 19.dp,
+                        size = 22.dp,
                         weight = SfGlyphWeight.Regular,
                         tint = Color.White,
                     )
@@ -344,7 +344,7 @@ private fun HomeGroupedSettingsCard(
                     BandSpinSfIcon(
                         symbol = BandSpinSfSymbol.Link,
                         contentDescription = null,
-                        size = 19.dp,
+                        size = 21.dp,
                         weight = SfGlyphWeight.Medium,
                         tint = Color.White,
                     )
@@ -373,7 +373,7 @@ private fun HomeGroupedSettingsCard(
                     BandSpinSfIcon(
                         symbol = BandSpinSfSymbol.PersonFill,
                         contentDescription = null,
-                        size = 19.dp,
+                        size = 21.dp,
                         weight = SfGlyphWeight.Regular,
                         tint = Color.White,
                     )
