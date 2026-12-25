@@ -15,8 +15,7 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Records of one metric overlapping a range, with destination
  * state whatever it is, retired tombstones included. The
- * workout heart-rate reconciliation reads stored workouts and
- * background heart-rate samples through this.
+ * workout heart-rate reconciliation reads stored workouts through this.
  */
 suspend fun LocalHealthRecordStore.recordsWithDestinationInRange(
     accountId: String,
@@ -56,6 +55,23 @@ suspend fun LocalHealthRecordStore.recordsWithDestinationInRange(
             lastError = row.destinationLastError,
         )
     }
+}
+
+internal suspend fun LocalHealthRecordStore.heartRateForReconciliation(
+    accountId: String,
+    rangeStartSeconds: Long,
+    rangeEndExclusiveSeconds: Long,
+    includeActive: Boolean,
+) = mutex.withLock {
+    queries.getHeartRateForReconciliation(
+        accountId = accountId,
+        metric = CloudRecordMapper.METRIC_HEART_RATE,
+        destination = RecordDestination.HEALTH.name,
+        rangeStart = rangeStartSeconds,
+        rangeEndExclusive = rangeEndExclusiveSeconds,
+        includeActive = if (includeActive) 1L else 0L,
+        suppressionFlag = CloudRecordMapper.FLAG_SUPPRESSED_BY_WORKOUT_HR,
+    ).executeAsList()
 }
 
 /**
@@ -104,6 +120,7 @@ suspend fun LocalHealthRecordStore.retireRecords(
             }
         }
     }
+    if (moved > 0) markContentChanged()
     moved
 }
 
@@ -132,6 +149,7 @@ suspend fun LocalHealthRecordStore.unretireRecords(
             queries.resetDestinationToPending(accountId, fingerprint, destination.name)
         }
     }
+    if (fingerprints.isNotEmpty()) markContentChanged()
 }
 
 /**

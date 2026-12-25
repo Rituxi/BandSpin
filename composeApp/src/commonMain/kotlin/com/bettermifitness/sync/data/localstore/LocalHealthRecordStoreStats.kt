@@ -102,6 +102,7 @@ suspend fun LocalHealthRecordStore.clearAccount(accountId: String) = mutex.withL
         queries.deleteAccountRecords(accountId)
         queries.deleteAccountSyncRuns(accountId)
     }
+    markContentChanged()
 }
 
 /** One diagnostics count row: records of [metric] in destination [state]. */

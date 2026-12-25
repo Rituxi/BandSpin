@@ -232,18 +232,19 @@ object DailyPacketAggregator {
         includeHrv: Boolean,
         bucketFor: (String, Int, Long) -> DayAccumulator,
     ) {
-        for (record in records) {
-            val session = CloudRecordMapper.toSleepSessions(listOf(record)).singleOrNull() ?: continue
-            if (session.endTime <= session.startTime) continue
+        val reports = records.mapNotNull { record ->
+            val session = CloudRecordMapper.toSleepSessions(listOf(record)).singleOrNull() ?: return@mapNotNull null
+            if (session.endTime <= session.startTime) return@mapNotNull null
             val offsetSec = resolveOffsetSecondsFromMiUnits(
                 session.tzIn15Min ?: record.timezoneQuarterHours,
                 fallbackOffsetSec,
             )
-            // 睡眠统一归属到醒来时刻（endTime）所在的本地自然日
-            val wakeDate = LocalCalendarMath.epochSecondsToLocalDate(session.endTime, offsetSec)
-            val acc = bucketFor(wakeDate, offsetSec, record.observedAtSeconds)
             val sleep = if (includeHrv) session else session.copy(avgHrvMs = null, minHrvMs = null, maxHrvMs = null)
-            acc.sleepSessions += AttributedSleep(sleep, offsetSec)
+            AttributedSleep(sleep, offsetSec, record.observedAtSeconds)
+        }
+        for (report in resolveSleepReports(reports)) {
+            val wakeDate = LocalCalendarMath.epochSecondsToLocalDate(report.session.endTime, report.offsetSec)
+            bucketFor(wakeDate, report.offsetSec, report.observedAt).sleepSessions += report
         }
     }
 

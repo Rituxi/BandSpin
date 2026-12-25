@@ -21,9 +21,6 @@ import kotlinx.coroutines.sync.Mutex
 /** Optional post-ingest work completes before a worker can leave the process. */
 fun interface SyncCompletionListener {
     suspend fun afterSync(accountId: String)
-
-    /** Called when the source sync completed with no new source rows. */
-    suspend fun afterSyncWithoutChanges(accountId: String) = Unit
 }
 
 /**
@@ -139,13 +136,7 @@ class SyncCoordinator(
                     internal = internal,
                     autoSync = requireAutoSync && !userInitiated,
                 )
-                internal.completionAccountId?.let { accountId ->
-                    if (outcome is SyncOutcome.Skipped) {
-                        completionListener?.afterSyncWithoutChanges(accountId)
-                    } else {
-                        completionListener?.afterSync(accountId)
-                    }
-                }
+                internal.completionAccountId?.let { completionListener?.afterSync(it) }
             }
             return outcome
         } finally {

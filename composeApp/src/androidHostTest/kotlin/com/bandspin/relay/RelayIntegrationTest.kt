@@ -6,6 +6,10 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlCursor
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.bandspin.relay.ledger.DataStoreRelayLedgerBackend
 import com.bandspin.relay.ledger.DeliveryLedgerStore
@@ -20,9 +24,13 @@ import com.bettermifitness.sync.data.api.SpO2Sample
 import com.bettermifitness.sync.data.api.StepsRecord
 import com.bettermifitness.sync.data.localstore.CloudRecordMapper
 import com.bettermifitness.sync.data.localstore.LocalHealthRecordStore
+import com.bettermifitness.sync.data.localstore.clearAccount
 import com.bettermifitness.sync.data.localstore.databaseSizeBytes
 import com.bettermifitness.sync.data.localstore.db.HealthRecordDatabase
+import com.bettermifitness.sync.data.localstore.heartRateForReconciliation
 import com.bettermifitness.sync.data.localstore.recordCount
+import com.bettermifitness.sync.data.localstore.retireRecords
+import com.bettermifitness.sync.data.localstore.unretireRecords
 import com.bettermifitness.sync.data.preferences.SyncPreferencesPort
 import com.bettermifitness.sync.data.preferences.SyncSessionPort
 import com.bettermifitness.sync.sync.MetricKeys
@@ -31,6 +39,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +54,22 @@ import okio.FileSystem
 import okio.Path.Companion.toPath
 
 class RelayIntegrationTest {
+    private class CountingDriver(private val db: SqlDriver) : SqlDriver by db {
+        var reads = 0
+            private set
+
+        override fun <R> executeQuery(
+            identifier: Int?,
+            sql: String,
+            mapper: (SqlCursor) -> QueryResult<R>,
+            parameters: Int,
+            binders: (SqlPreparedStatement.() -> Unit)?,
+        ): QueryResult<R> {
+            reads++
+            return db.executeQuery(identifier, sql, mapper, parameters, binders)
+        }
+    }
+
     private class Fixture : SyncSessionPort, SyncPreferencesPort, RelayTransport {
         override var activeUserIdOrNull: String? = "a"
         override suspend fun ensureActive() = activeUserIdOrNull != null
@@ -78,7 +103,8 @@ class RelayIntegrationTest {
             scope = scope,
         )
         val ledger by lazy { DeliveryLedgerStore(DataStoreRelayLedgerBackend(prefs), scope) }
-        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { HealthRecordDatabase.Schema.create(it) }
+        val driver = CountingDriver(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY))
+            .also { HealthRecordDatabase.Schema.create(it) }
         val local = LocalHealthRecordStore(HealthRecordDatabase(driver), driver)
         val relay by lazy { BandSpinRelayCoordinator(local, this, this, ledger, this, { now }, { 480 }) }
 
@@ -132,17 +158,55 @@ class RelayIntegrationTest {
                 ), now, run, source,
             )
             assertEquals(1633, local.upsert(id, records).inserted)
-            if (index == days - 1) assertEquals(1633, local.upsert(id, records).duplicatesSkipped)
+            if (index == days - 1) {
+                relay.afterSync(id)
+                assertTrue(driver.reads > 0)
+                assertEquals(1633, local.upsert(id, records).duplicatesSkipped)
+            }
         }
         val bytes = local.databaseSizeBytes() - baseline
         val count = local.recordCount(id)
         assertEquals(days * 1633L, count)
+        val before = driver.reads
         relay.afterSync(id)
+        assertEquals(0, driver.reads - before, "Unchanged records should not trigger another 14-day scan")
         assertEquals(days, ledger.currentData().account(id).lastAggregatedDays)
         assertEquals(count, local.recordCount(id))
         assertEquals(1440, relay.latestPacketForCopy(id)?.summary?.heart?.sampleCount)
+        val lastDay = DAY + (days - 1) * 86_400L
+        assertTrue(local.heartRateForReconciliation(id, lastDay, lastDay + 86_400, includeActive = false).isEmpty())
+        val window = local.heartRateForReconciliation(id, lastDay, lastDay + 3600, includeActive = true)
+        assertEquals(60, window.size)
+        assertEquals(lastDay, window.first().timestampSeconds)
+        assertEquals(lastDay + 3540, window.last().timestampSeconds)
         assertTrue(requests.isEmpty())
         println("Synthetic SQLite days=$days rows=$count bytes=$bytes")
+    }
+
+    @Test
+    fun laterSleepReportWithShiftedStartDoesNotDoubleCountTheSameNight() = exercise {
+        enabledMetrics.value = setOf(MetricKeys.SLEEP, MetricKeys.HRV)
+        val start = DAY - 3600L
+        val end = DAY + 7 * 3600L
+        val early = SleepSession(
+            DAY, end, stages = listOf(SleepStage(DAY, end, 3)), avgHrvMs = 55,
+        )
+        val complete = SleepSession(
+            start, end, stages = listOf(SleepStage(start, DAY, 2), SleepStage(DAY, end, 3)),
+        )
+        for (session in listOf(early, complete)) {
+            val rows = CloudRecordMapper.sleep(listOf(session), now++, null, SyncMethod.MI_CLOUD)
+            assertEquals(1, local.upsert("a", rows).inserted)
+        }
+        val packet = assertNotNull(relay.latestPacketForCopy("a"))
+        val sleep = assertNotNull(packet.summary.sleep)
+        assertEquals(480, sleep.totalMin)
+        assertEquals(480, sleep.inBedMin)
+        assertEquals(60, sleep.deepMin)
+        assertEquals(420, sleep.lightMin)
+        assertEquals(55, packet.summary.heart?.hrvAvgMs)
+        assertEquals(2, packet.series.sleepStages.size)
+        assertEquals(2L, local.recordCount("a"))
     }
 
     @Test
@@ -164,16 +228,62 @@ class RelayIntegrationTest {
     }
 
     @Test
-    fun emptySourceRunSkipsLocalAggregationUntilRemoteIsConfigured() = exercise {
+    fun unchangedRecordsStillReachANewEndpointAndRetryAfterFailure() = exercise {
         insert("a", 321)
-        relay.afterSyncWithoutChanges("a")
-        assertEquals(0, ledger.currentData().account("a").lastAggregatedDays)
+        relay.afterSync("a")
+        assertEquals(1, ledger.currentData().account("a").lastAggregatedDays)
         assertTrue(requests.isEmpty())
 
         ledger.saveConnectionToken("a", ENDPOINT_A)
-        relay.afterSyncWithoutChanges("a")
-        assertEquals(1, ledger.currentData().account("a").lastAggregatedDays)
-        assertEquals(1, requests.size)
+        respond = { RelayUploadResult.Failed("HTTP 503", retryable = true) }
+        relay.afterSync("a")
+        assertEquals(1, ledger.currentData().account("a").pendingDates.size)
+        respond = { RelayUploadResult.Delivered(204, 0, 0) }
+        relay.afterSync("a")
+        assertTrue(ledger.currentData().account("a").pendingDates.isEmpty())
+        val before = driver.reads
+        relay.afterSync("a")
+        assertEquals(before, driver.reads)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun localScanTracksDateRangeMetricsRetirementsAndErase() = exercise {
+        suspend fun checkDays(expected: Int) {
+            relay.afterSync("a")
+            assertEquals(expected, ledger.currentData().account("a").lastAggregatedDays)
+        }
+        val rows = CloudRecordMapper.heartRate(
+            listOf(HeartRateSample(DAY, 74, 32)), now, null, SyncMethod.MI_CLOUD,
+        )
+        val fingerprints = rows.map { it.fingerprint }
+        val flag = CloudRecordMapper.FLAG_SUPPRESSED_BY_WORKOUT_HR
+        enabledMetrics.value = setOf(MetricKeys.HEART_RATE)
+        local.upsert("a", rows)
+        checkDays(1)
+        local.retireRecords("a", fingerprints, flag)
+        checkDays(0)
+        local.unretireRecords("a", fingerprints, flag)
+        checkDays(1)
+        local.replaceRange("a", MetricKeys.HEART_RATE, DAY, DAY + 1, emptyList())
+        checkDays(0)
+        local.replaceRange("a", MetricKeys.HEART_RATE, DAY, DAY + 1, rows)
+        checkDays(1)
+        enabledMetrics.value = setOf(MetricKeys.STEPS)
+        checkDays(0)
+        enabledMetrics.value = setOf(MetricKeys.HEART_RATE)
+        now += 14 * 86_400L
+        checkDays(0)
+        syncRangeDays.value = 30
+        checkDays(1)
+        now += 16 * 86_400L
+        checkDays(0)
+        insert("a", 321, now)
+        enabledMetrics.value = setOf(MetricKeys.STEPS)
+        checkDays(1)
+        local.clearAccount("a")
+        checkDays(0)
+        assertTrue(requests.isEmpty())
     }
 
     @Test

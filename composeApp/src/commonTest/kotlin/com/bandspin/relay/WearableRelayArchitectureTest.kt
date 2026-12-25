@@ -496,6 +496,46 @@ class WearableRelayArchitectureTest {
     }
 
     @Test
+    fun sleepCorrectionAcrossMidnightUsesOneWakeDateAndHonoursHrvOptOut() {
+        val t = dayStartUtc
+        fun report(start: Long, end: Long, observed: Long) = CloudRecordMapper.sleep(
+            listOf(
+                SleepSession(
+                    start, end, stages = listOf(SleepStage(start, end, 3)), avgHrvMs = 42, tzIn15Min = 32,
+                ),
+            ),
+            observed, null, SyncMethod.MI_CLOUD,
+        )
+        val old = report(t - 3660, t - 60, t)
+        val corrected = report(t - 3540, t + 60, t + 120)
+        val packet = DailyPacketAggregator.aggregateRecords(
+            corrected + old, enabledMetrics = setOf(MetricKeys.SLEEP),
+        ).single()
+        assertEquals("2026-05-10", packet.date)
+        assertEquals(60, packet.summary.sleep?.totalMin)
+        assertEquals(t + 60, packet.summary.sleep?.wakeTimeSec)
+        assertNull(packet.summary.heart)
+    }
+
+    @Test
+    fun slightOverlapKeepsBothSleepSegmentsWithoutCountingMinutesTwice() {
+        val t = dayStartUtc
+        val records = CloudRecordMapper.sleep(
+            listOf(
+                SleepSession(t, t + 3600, stages = listOf(SleepStage(t, t + 3600, 2))),
+                SleepSession(t + 3300, t + 7200, stages = listOf(SleepStage(t + 3300, t + 7200, 3))),
+            ),
+            t + 7200, null, SyncMethod.MI_CLOUD,
+        )
+        val packet = DailyPacketAggregator.aggregateRecords(records.reversed()).single()
+        val summary = assertNotNull(packet.summary.sleep)
+        assertEquals(120, summary.totalMin)
+        assertEquals(60, summary.deepMin)
+        assertEquals(60, summary.lightMin)
+        assertEquals(t + 3600, packet.series.sleepStages.last().startSec)
+    }
+
+    @Test
     fun separatedSleepSessionsDoNotCountTheGapOrInventHrvExtremes() {
         val t = dayStartUtc
         val sleeps = listOf(t, t + 10_800L).map {

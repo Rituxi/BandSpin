@@ -39,25 +39,28 @@ class BandSpinRelayCoordinator(
     private val busy = MutableStateFlow(false)
     val isRelaying: StateFlow<Boolean> = busy
 
+    // Only remember the inputs of the last completed scan, never the packet or credentials.
+    private data class ScanKey(
+        val accountId: String,
+        val connectionRevision: Long,
+        val contentRevision: Long,
+        val window: Window,
+    )
+    private var lastScan: ScanKey? = null
+
     override suspend fun afterSync(accountId: String) = withContext(Dispatchers.IO) {
-        flushMutex.withLock { relayAfterSync(accountId, skipWhenNoRemote = false) }
+        flushMutex.withLock { relayAfterSync(accountId) }
     }
 
-    override suspend fun afterSyncWithoutChanges(accountId: String) = withContext(Dispatchers.IO) {
-        flushMutex.withLock { relayAfterSync(accountId, skipWhenNoRemote = true) }
-    }
-
-    private suspend fun relayAfterSync(accountId: String, skipWhenNoRemote: Boolean) {
+    private suspend fun relayAfterSync(accountId: String) {
         if (accountId.isBlank() || session.activeUserIdOrNull != accountId) return
         try {
             val account = ledgerStore.currentData().account(accountId)
-            if (skipWhenNoRemote &&
-                account.parsedToken !is ParsedConnectionToken.RemoteEndpoint &&
-                account.pendingDates.isEmpty()
-            ) return
-            busy.value = true
             try {
-                flush(accountId, account)
+                val key = ScanKey(accountId, account.revision, localStore.contentRevision(), window())
+                if (key == lastScan && account.pendingDates.isEmpty() && account.lastRelayError == null) return
+                busy.value = true
+                flush(key, account)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -89,8 +92,9 @@ class BandSpinRelayCoordinator(
         null
     }
 
-    private suspend fun flush(accountId: String, account: AccountRelay) {
-        val window = window()
+    private suspend fun flush(key: ScanKey, account: AccountRelay) {
+        val accountId = key.accountId
+        val window = key.window
         val endpoint = account.parsedToken as? ParsedConnectionToken.RemoteEndpoint
         val changed = mutableListOf<Pair<DailyPacket, String>>()
         var aggregated = 0
@@ -124,7 +128,7 @@ class BandSpinRelayCoordinator(
         }
         pending += changed.map { it.first.date }
         val keepFrom = LocalCalendarMath.formatEpochDay(window.today - MAX_WINDOW_DAYS + 1)
-        if (session.activeUserIdOrNull != accountId) return
+        if (session.activeUserIdOrNull != accountId || localStore.contentRevision() != key.contentRevision) return
         val current = ledgerStore.updateIfCurrent(accountId, account.revision) {
             it.copy(
                 lastAggregatedDays = aggregated,
@@ -133,7 +137,9 @@ class BandSpinRelayCoordinator(
                 lastRelayError = if (pending.isEmpty()) null else it.lastRelayError,
             )
         }
-        if (!current || endpoint == null) return
+        if (!current) return
+        lastScan = key
+        if (endpoint == null) return
 
         for (chunk in changed.chunked(MAX_DAYS_PER_BATCH)) {
             if (ledgerStore.currentData().account(accountId).revision != account.revision ||

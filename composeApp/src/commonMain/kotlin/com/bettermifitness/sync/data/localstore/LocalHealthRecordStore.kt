@@ -30,6 +30,15 @@ class LocalHealthRecordStore(
     internal val queries = database.healthRecordQueries
     internal val mutex = Mutex()
 
+    // Process-local only. Advance under the store lock after a committed change
+    // to visible records, never for duplicate ingestion or Health write receipts.
+    private var revision = 0L
+    internal suspend fun contentRevision(): Long = mutex.withLock { revision }
+
+    internal fun markContentChanged() {
+        revision++
+    }
+
     suspend fun upsert(
         accountId: String,
         records: List<LocalHealthRecord>,
@@ -47,6 +56,7 @@ class LocalHealthRecordStore(
                 }
             }
         }
+        if (inserted > 0 || corrected > 0) markContentChanged()
         UpsertResult(inserted = inserted, duplicatesSkipped = duplicates, corrected = corrected)
     }
 
@@ -176,6 +186,7 @@ class LocalHealthRecordStore(
         var duplicates = 0
         var corrected = 0
         val retired = mutableListOf<PendingDestinationRecord>()
+        var newlyRetired = false
         queries.transaction {
             val overlapping = queries.getRecordsByMetricOverlapping(
                 accountId = accountId,
@@ -239,6 +250,7 @@ class LocalHealthRecordStore(
             for (existing in overlapping) {
                 if (existing.record.fingerprint in matched) continue
                 if (existing.state == DestinationState.RETIRED) continue
+                if (existing.state != DestinationState.RETIRE_PENDING) newlyRetired = true
                 queries.setDestinationState(
                     state = DestinationState.RETIRE_PENDING.name,
                     accountId = accountId,
@@ -298,6 +310,7 @@ class LocalHealthRecordStore(
                 )
             }
         }
+        if (inserted > 0 || corrected > 0 || newlyRetired) markContentChanged()
         RangeReplaceResult(
             upsert = UpsertResult(
                 inserted = inserted,
@@ -490,7 +503,7 @@ class LocalHealthRecordStore(
         }
     }
 
-    /** Records of one metric in a time range (any destination state). */
+    /** Visible records in a time range, excluding retired and pending-retirement rows. */
     suspend fun recordsInRange(
         accountId: String,
         metric: String,

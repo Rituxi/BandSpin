@@ -9,12 +9,65 @@ import com.bettermifitness.sync.health.HealthDataNormalizer
 import com.bettermifitness.sync.health.HealthDataNormalizer.MiSleepStageKind
 import kotlin.math.roundToInt
 
-internal data class AttributedSleep(val session: SleepSession, val offsetSec: Int) {
+internal data class AttributedSleep(val session: SleepSession, val offsetSec: Int, val observedAt: Long) {
     // A short session ending in the afternoon or evening is an estimate, not a device classification.
     val nap = LocalCalendarMath.localHourOfDay(session.endTime, offsetSec) in 12..21 &&
         session.endTime - session.startTime < 180L * 60
     val bedStart = session.inBedStart.takeIf { it in 1L..session.startTime } ?: session.startTime
     val bedEnd = maxOf(session.endTime, session.inBedEnd)
+}
+
+/**
+ * The store keys sleep by start time. Separate syncs may shift that start, even when
+ * Mi's parser already deduplicated each individual response. Resolve those reports
+ * before picking a wake date, so a revision across midnight cannot appear twice.
+ */
+internal fun resolveSleepReports(reports: List<AttributedSleep>): List<AttributedSleep> {
+    val ranked = reports.sortedWith(
+        compareByDescending<AttributedSleep> { it.session.stages.size }
+            .thenByDescending { it.observedAt }
+            .thenBy { it.session.startTime },
+    )
+    val kept = mutableListOf<AttributedSleep>()
+    for (report in ranked) {
+        val candidate = report.session
+        val index = kept.indexOfFirst {
+            val other = it.session
+            val overlap = minOf(candidate.endTime, other.endTime) - maxOf(candidate.startTime, other.startTime)
+            // Same half-of-the-shorter-session rule as MiFitnessParsers.
+            overlap > 0 && (candidate.stages.isEmpty() ||
+                overlap * 2 >= minOf(candidate.endTime - candidate.startTime, other.endTime - other.startTime))
+        }
+        if (index < 0) {
+            kept += report
+        } else {
+            val winner = kept[index]
+            val best = winner.session
+            kept[index] = winner.copy(
+                session = best.copy(
+                    avgHrvMs = best.avgHrvMs ?: candidate.avgHrvMs,
+                    minHrvMs = best.minHrvMs ?: candidate.minHrvMs,
+                    maxHrvMs = best.maxHrvMs ?: candidate.maxHrvMs,
+                ),
+            )
+        }
+    }
+    // Preserve both sides of a short overlap between otherwise separate sessions.
+    val result = mutableListOf<AttributedSleep>()
+    for (report in kept.sortedBy { it.session.startTime }) {
+        val start = result.lastOrNull()?.session?.endTime
+        val session = report.session
+        if (start == null || start <= session.startTime) {
+            result += report
+        } else {
+            val stages = session.stages.filter { it.endTime > start }
+                .map { it.copy(startTime = maxOf(start, it.startTime)) }
+            if (stages.isNotEmpty()) {
+                result += report.copy(session = session.copy(startTime = start, inBedStart = start, stages = stages))
+            }
+        }
+    }
+    return result
 }
 
 internal data class DaySleep(
@@ -30,10 +83,8 @@ internal val SleepStageSpan.asleep: Boolean
         stage == WearableSyncSchema.SLEEP_STAGE_LIGHT || stage == WearableSyncSchema.SLEEP_STAGE_DEEP
 
 /** All sessions here already belong to the same local wake date. */
-internal fun aggregateSleep(records: List<AttributedSleep>): DaySleep {
-    if (records.isEmpty()) return DaySleep()
-    val sessions = records.distinctBy { it.session.startTime to it.session.endTime }
-        .sortedBy { it.session.startTime }
+internal fun aggregateSleep(sessions: List<AttributedSleep>): DaySleep {
+    if (sessions.isEmpty()) return DaySleep()
     val nights = sessions.filterNot { it.nap }
     val stages = sessions.flatMap { record ->
         record.session.stages.map { stage ->

@@ -19,6 +19,7 @@ import com.bettermifitness.sync.data.localstore.db.HealthRecordDatabase
 import com.bettermifitness.sync.health.HealthRecordDeleter
 import com.bettermifitness.sync.health.HealthRecordRef
 import com.bettermifitness.sync.health.HealthSampleWriter
+import com.bettermifitness.sync.sync.MetricKeys
 import com.bettermifitness.sync.sync.SyncMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1254,6 +1255,31 @@ class HealthDestinationWriterTest {
                 )
             }
             assertEquals(0L, store.pendingCount("account-a"))
+        }
+    }
+
+    @Test
+    fun workoutCorrectionRestoresLocalHeartRateAfterPermissionRevocation() = runBlocking {
+        withStore { store ->
+            val fake = FakeHealthWriter()
+            var granted = true
+            val writer = HealthDestinationWriter(store, fake, fake) { granted }
+            val account = "account-a"
+            suspend fun visibleTimes() = store.recordsInRange(account, MetricKeys.HEART_RATE, t, t + 240)
+                .map { it.timestampSeconds }
+            store.upsert(account, backgroundHeartRate())
+            store.upsert(account, listOf(workoutWithHeartRate(workoutSeries())))
+            writer.reconcileWorkoutHeartRate(account, t - 3600, t + 3600)
+            assertEquals(listOf(t, t + 240), visibleTimes())
+
+            granted = false
+            val writes = fake.heartRateWrites.size
+            val deletes = fake.deletedRefs.size
+            store.upsert(account, listOf(workoutWithHeartRate(emptyList())))
+            writer.reconcileWorkoutHeartRate(account, t - 3600, t + 3600)
+            assertEquals(listOf(t, t + 60, t + 120, t + 180, t + 240), visibleTimes())
+            assertEquals(writes, fake.heartRateWrites.size)
+            assertEquals(deletes, fake.deletedRefs.size)
         }
     }
 

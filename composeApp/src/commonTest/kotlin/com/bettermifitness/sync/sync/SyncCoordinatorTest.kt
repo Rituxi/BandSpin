@@ -185,15 +185,7 @@ class SyncCoordinatorTest {
             token = "t",
             session = session,
             runner = FakeSyncRunner(),
-            completionListener = object : SyncCompletionListener {
-                override suspend fun afterSync(accountId: String) {
-                    completions += accountId
-                }
-
-                override suspend fun afterSyncWithoutChanges(accountId: String) {
-                    completions += accountId
-                }
-            },
+            completionListener = SyncCompletionListener { completions += it },
         ).run(requestHealthPermissions = false)
 
         assertEquals(SyncOutcome.Skipped, outcome)

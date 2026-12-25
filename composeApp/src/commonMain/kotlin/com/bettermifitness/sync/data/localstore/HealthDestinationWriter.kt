@@ -556,7 +556,8 @@ class HealthDestinationWriter(
         sessionFence: () -> Boolean = { true },
     ): DestinationWriteResult {
         if (!sessionFence()) return DestinationWriteResult(sessionChanged = true)
-        if (!canWrite()) return DestinationWriteResult()
+        // Reconcile local visibility even after Health access is revoked.
+        // Only writePending below needs permission to modify the external store.
         val workouts = store.recordsWithDestinationInRange(
             accountId = accountId,
             metric = CloudRecordMapper.METRIC_WORKOUTS,
@@ -567,24 +568,22 @@ class HealthDestinationWriter(
                 it.state != DestinationState.RETIRE_PENDING
         }.mapNotNull { CloudRecordMapper.toWorkoutPayload(it.record)?.session }
         val windows = WorkoutOverlapGeometry.heartRateWindows(workouts)
-        val heartRate = store.recordsWithDestinationInRange(
+        val heartRate = store.heartRateForReconciliation(
             accountId = accountId,
-            metric = CloudRecordMapper.METRIC_HEART_RATE,
             rangeStartSeconds = rangeStartSeconds,
             rangeEndExclusiveSeconds = rangeEndExclusiveSeconds,
+            includeActive = windows.isNotEmpty(),
         )
-        val suppress = heartRate.filter { item ->
-            item.state != DestinationState.RETIRED &&
-                item.state != DestinationState.RETIRE_PENDING &&
-                windows.any { it.contains(item.record.timestampSeconds) }
-        }.map { it.record.fingerprint }
-        val restore = heartRate.filter { item ->
-            (item.state == DestinationState.RETIRED ||
-                item.state == DestinationState.RETIRE_PENDING) &&
-                item.record.flags and
-                CloudRecordMapper.FLAG_SUPPRESSED_BY_WORKOUT_HR != 0L &&
-                windows.none { it.contains(item.record.timestampSeconds) }
-        }.map { it.record.fingerprint }
+        val suppress = mutableListOf<String>()
+        val restore = mutableListOf<String>()
+        for (item in heartRate) {
+            val retired = item.destinationState == DestinationState.RETIRED.name ||
+                item.destinationState == DestinationState.RETIRE_PENDING.name
+            val covered = windows.any { it.contains(item.timestampSeconds) }
+            val flagged = item.flags and CloudRecordMapper.FLAG_SUPPRESSED_BY_WORKOUT_HR != 0L
+            if (covered && !retired) suppress += item.fingerprint
+            if (!covered && retired && flagged) restore += item.fingerprint
+        }
         if (suppress.isEmpty() && restore.isEmpty()) {
             // Still run the family pass: retirements marked at ingest
             // and pending samples from a failed write land here even

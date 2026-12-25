@@ -379,6 +379,22 @@ WHERE health_record.accountId = :accountId
   AND COALESCE(health_record.endTimestampSeconds, health_record.timestampSeconds) >= :rangeStart
 ORDER BY health_record.timestampSeconds;
 
+-- Heart rate is a point metric. Both time bounds can use the existing
+-- natural key index. Without workout windows only flagged rows can change.
+getHeartRateForReconciliation:
+SELECT h.fingerprint, h.timestampSeconds, h.flags, d.state AS destinationState
+FROM health_record AS h
+JOIN record_destination AS d
+  ON d.accountId = h.accountId
+ AND d.recordFingerprint = h.fingerprint
+ AND d.destination = :destination
+WHERE h.accountId = :accountId
+  AND h.metric = :metric
+  AND h.timestampSeconds >= :rangeStart
+  AND h.timestampSeconds < :rangeEndExclusive
+  AND (:includeActive = 1 OR (h.flags & :suppressionFlag) != 0)
+ORDER BY h.timestampSeconds;
+
 -- Records retired by a range replacement whose Health copy still has
 -- to be deleted after the replacement write succeeds.
 getRetirePendingForDestination:
