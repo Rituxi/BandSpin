@@ -49,7 +49,7 @@ object AuthBootstrapGate {
 
 // Login is not in NavHost, so Back from Home cannot pop to Login.
 // Only logout sets LoggedOut.
-private enum class AuthBootstrap {
+internal enum class AuthBootstrap {
     Loading,
     LoggedOut,
     LoggedIn,
@@ -188,7 +188,7 @@ fun NavGraph() {
     }
 }
 
-private suspend fun restoreAuth(
+internal suspend fun restoreAuth(
     sessionManager: MiSessionManager,
     tokenStore: TokenStore,
 ): AuthBootstrap {

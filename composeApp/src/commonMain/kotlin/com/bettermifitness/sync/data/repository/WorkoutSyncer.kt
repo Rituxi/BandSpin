@@ -140,19 +140,16 @@ internal class WorkoutSyncer(
         val accountId = run.boundUserId ?: activeUserId()
             ?: throw IllegalStateException("Not logged in — call activate() first")
         // Skip-unchanged: synced marks from before the local store, or a
-        // WRITTEN store record whose summary fingerprint still matches
+        // complete stored record whose summary fingerprint still matches
         // and whose enrichment was complete. The store state subsumes
         // the marks for store-ingested workouts; marks keep working for
         // workouts written before the store existed.
         val pending = withCloud.filterNot { session ->
             WorkoutWritePlanner.isUnchanged(session, stored) ||
-                isWorkoutWrittenInStore(accountId, session)
+                isWorkoutCompleteInStore(accountId, session)
         }
-        // Unchanged workouts are not ingested: their enriched detail is
-        // already in Health, and re-downloading it to fill the store is
-        // the cost the synced marks exist to avoid. They enter the store
-        // when they next change (or after erasing local data, which also
-        // clears the marks).
+        // A complete pending workout can be written directly from the local
+        // store once permission is granted, without downloading routes again.
         AppLog.info(LogCategory.SYNC,
             "ingest metric=workouts fetched=${parsed.size} deduped=${withCloud.size} " +
                 "skippedUnchanged=${withCloud.size - pending.size} pending=${pending.size}",
@@ -301,11 +298,9 @@ internal class WorkoutSyncer(
     }
 
     /**
-     * True when the store already holds this workout WRITTEN to Health
-     * with the same summary fingerprint and complete enrichment, so it
-     * can skip FDS downloads and the Health write like a synced mark.
+     * Skip only the source download. writePending still drains the platform queue.
      */
-    private suspend fun isWorkoutWrittenInStore(
+    private suspend fun isWorkoutCompleteInStore(
         accountId: String,
         session: WorkoutSession,
     ): Boolean {
@@ -314,7 +309,7 @@ internal class WorkoutSyncer(
         )
         val stored = localStore.recordWithDestination(accountId, fingerprint)
             ?: return false
-        if (stored.state != DestinationState.WRITTEN) return false
+        if (stored.state != DestinationState.WRITTEN && stored.state != DestinationState.PENDING) return false
         val payload = CloudRecordMapper.toWorkoutPayload(stored.record) ?: return false
         return payload.complete &&
             payload.summaryFingerprint == WorkoutWritePlanner.summaryFingerprint(session)

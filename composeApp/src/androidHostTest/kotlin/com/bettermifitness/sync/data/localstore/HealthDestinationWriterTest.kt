@@ -106,6 +106,29 @@ class HealthDestinationWriterTest {
     }
 
     @Test
+    fun disabledDestinationKeepsLocalRecordsPendingUntilPermissionIsGranted() = runBlocking {
+        withStore { store ->
+            val fake = FakeHealthWriter()
+            var granted = false
+            val writer = HealthDestinationWriter(store, fake, fake) { granted }
+            store.upsert(
+                "account-a",
+                CloudRecordMapper.steps(
+                    listOf(StepsRecord(date = t.toString(), steps = 1200, endTime = t + 899)),
+                    now, null, source = SyncMethod.MI_CLOUD,
+                ),
+            )
+            assertEquals(DestinationWriteResult(), writer.writePending("account-a", setOf("steps")))
+            assertEquals(1L, store.pendingCount("account-a"))
+            assertTrue(fake.stepsWrites.isEmpty())
+            granted = true
+            assertEquals(1, writer.writePending("account-a", setOf("steps")).written)
+            assertEquals(0L, store.pendingCount("account-a"))
+            assertEquals(1200, fake.stepsWrites.single().single().steps)
+        }
+    }
+
+    @Test
     fun pendingWritesMarkWrittenAndDoNotRewrite() = runBlocking {
         withStore { store ->
             val fake = FakeHealthWriter()

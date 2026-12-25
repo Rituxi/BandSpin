@@ -36,8 +36,9 @@ internal fun BandSpinOfflinePreviewFlow(
     val scope = rememberCoroutineScope()
 
     var screen by remember { mutableStateOf(ActiveScreen.Login) }
-    var account by remember { mutableStateOf("13800138820") }
-    var password by remember { mutableStateOf("MiHealth2027") }
+    // Deliberately obvious, non-credential preview values. This flow never calls Xiaomi.
+    var account by remember { mutableStateOf("preview-account") }
+    var password by remember { mutableStateOf("preview-password") }
     var isCaptcha by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
     var captchaCode by remember { mutableStateOf("") }

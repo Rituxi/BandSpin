@@ -1,7 +1,9 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package com.bandspin.relay.model
 
 import com.bandspin.relay.util.Sha256
-import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -11,7 +13,7 @@ import kotlinx.serialization.json.Json
  * 设计原则：
  * 1. 按自然日 [DailyPacket] 组织（幂等覆盖键：`date`），天然支持当天日内增量重传与历史回填。
  * 2. 每日包预先拆分为两大语义层：
- *    - [DailySummary]：轻量永久基线（约 400~600 B/天），适合长期存档、趋势分析、家庭切换与 AI 洞察；
+ *    - [DailySummary]：按日摘要，适合长期存档与趋势分析；
  *      包含睡眠与零星小睡摘要、静息与全天心率/HRV、血氧、步数/距离/热量/VO2Max、体表体温、
  *      剔除重型 GPS 轨迹后的单次运动摘要、体脂秤 14 项身体成分单点测量、独立穿戴域血压测量。
  *    - [DailySeries]：紧凑日内波形序列（288 槽位 5 分钟心率直方图、稀疏血氧点、24 小时步数/热量柱、
@@ -23,6 +25,7 @@ object WearableSyncSchema {
     const val SOURCE_ANDROID: String = "bandspin-android"
 
     /** 标准化睡眠分期编码（跨品牌统一，避免上游私有枚举泄漏到云端/小程序）。 */
+    const val SLEEP_STAGE_UNKNOWN: Int = 0
     const val SLEEP_STAGE_AWAKE: Int = 1
     const val SLEEP_STAGE_REM: Int = 2
     const val SLEEP_STAGE_LIGHT: Int = 3
@@ -31,7 +34,6 @@ object WearableSyncSchema {
     /** 穿戴设备血压测量独立域标识，防止与医疗级上臂式血压计记录混写。 */
     const val BP_DOMAIN_WEARABLE: String = "wearable"
 
-    @OptIn(ExperimentalSerializationApi::class)
     val json: Json = Json {
         encodeDefaults = false
         explicitNulls = false
@@ -44,9 +46,9 @@ object WearableSyncSchema {
  */
 @Serializable
 data class WearableSyncBatch(
-    val schemaVersion: Int = WearableSyncSchema.CURRENT_VERSION,
+    @EncodeDefault val schemaVersion: Int = WearableSyncSchema.CURRENT_VERSION,
     val sentAt: Long,
-    val source: String = WearableSyncSchema.SOURCE_ANDROID,
+    @EncodeDefault val source: String = WearableSyncSchema.SOURCE_ANDROID,
     val days: List<DailyPacket>,
 )
 
@@ -61,7 +63,7 @@ data class DailyPacket(
     val tzOffsetMin: Int,
     /** 参与聚合的底层记录最大观测时间戳（Unix 秒），仅作诊断参考，不参与内容哈希。 */
     val updatedAt: Long = 0L,
-    /** 永久保留层：每日核心摘要、单次运动简报、体脂秤与穿戴血压单点测量。 */
+    /** 每日核心摘要、单次运动简报、体脂秤与穿戴血压单点测量。 */
     val summary: DailySummary = DailySummary(),
     /** 日内图表层：5 分钟粒度心率、稀疏血氧、24 小时步数/热量分布、睡眠分期区间。 */
     val series: DailySeries = DailySeries(),
@@ -84,7 +86,7 @@ data class DailyPacket(
 }
 
 /**
- * 每日核心摘要与离散单点事件（永久冷热通用层）。
+ * 每日核心摘要与离散单点事件。
  */
 @Serializable
 data class DailySummary(
@@ -142,6 +144,7 @@ data class HeartSummary(
     val avgBpm: Int? = null,
     val minBpm: Int? = null,
     val maxBpm: Int? = null,
+    /** Number of distinct minutes with measurements, independent of sensor sampling frequency. */
     val sampleCount: Int = 0,
     val hrvAvgMs: Int? = null,
     val hrvMinMs: Int? = null,
@@ -153,9 +156,9 @@ data class HeartSummary(
  */
 @Serializable
 data class OxygenSummary(
-    val avgPct: Int,
-    val minPct: Int,
-    val maxPct: Int,
+    val avgPct: Int? = null,
+    val minPct: Int? = null,
+    val maxPct: Int? = null,
     val sleepMinPct: Int? = null,
     val sampleCount: Int = 0,
 )
@@ -165,9 +168,9 @@ data class OxygenSummary(
  */
 @Serializable
 data class ActivitySummary(
-    val steps: Int = 0,
-    val distanceM: Int = 0,
-    val activeKcal: Int = 0,
+    val steps: Int? = null,
+    val distanceM: Int? = null,
+    val activeKcal: Int? = null,
     val vo2Max: Double? = null,
 )
 
@@ -240,7 +243,7 @@ data class BloodPressureSpot(
     val sysMmhg: Int,
     val diaMmhg: Int,
     val pulseBpm: Int? = null,
-    val domain: String = WearableSyncSchema.BP_DOMAIN_WEARABLE,
+    @EncodeDefault val domain: String = WearableSyncSchema.BP_DOMAIN_WEARABLE,
 )
 
 /**
@@ -284,4 +287,5 @@ data class SleepStageSpan(
     val startSec: Long,
     val endSec: Long,
     val stage: Int,
+    val nap: Boolean = false,
 )

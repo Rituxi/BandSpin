@@ -132,7 +132,11 @@ object SystemIntegrationHelper {
     fun copyPlainTextToClipboard(context: Context, label: String, text: String): Boolean {
         val cm = context.getSystemService(ClipboardManager::class.java) ?: return false
         return runCatching {
-            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            val clip = ClipData.newPlainText(label, text)
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+            cm.setPrimaryClip(clip)
             true
         }.getOrDefault(false)
     }

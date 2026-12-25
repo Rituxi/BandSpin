@@ -10,7 +10,6 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
@@ -40,6 +39,9 @@ interface RelayTransport {
 class KtorRelayUploader(
     private val clientFactory: () -> HttpClient = {
         createPlatformHttpClient().config {
+            // The endpoint is supplied by the user. Never follow a redirect to a
+            // different host, where the Authorization header could be exposed.
+            followRedirects = false
             install(HttpTimeout) {
                 connectTimeoutMillis = CONNECT_TIMEOUT_MS
                 requestTimeoutMillis = REQUEST_TIMEOUT_MS
@@ -86,13 +88,10 @@ class KtorRelayUploader(
                     message = "连接口令无效或已过期（HTTP $code）",
                     retryable = false,
                 )
-                code in 400..499 && code != 408 && code != 429 -> {
-                    val snippet = runCatching { response.bodyAsText().take(120) }.getOrDefault("")
-                    RelayUploadResult.Failed(
-                        message = "同步地址拒绝请求（HTTP $code）${if (snippet.isNotBlank()) ": $snippet" else ""}",
-                        retryable = false,
-                    )
-                }
+                code in 300..499 && code != 408 && code != 429 -> RelayUploadResult.Failed(
+                    message = "同步地址拒绝请求（HTTP $code）",
+                    retryable = false,
+                )
                 else -> RelayUploadResult.Failed(
                     message = "云端中转站暂不可用（HTTP $code）",
                     retryable = true,
@@ -100,9 +99,9 @@ class KtorRelayUploader(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             RelayUploadResult.Failed(
-                message = e.message?.take(160) ?: "网络连接超时或无法访问同步地址",
+                message = "网络连接超时或无法访问同步地址",
                 retryable = true,
             )
         }

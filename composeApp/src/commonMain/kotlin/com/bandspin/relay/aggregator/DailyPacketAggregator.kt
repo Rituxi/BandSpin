@@ -9,14 +9,10 @@ import com.bandspin.relay.model.DailySummary
 import com.bandspin.relay.model.HeartSummary
 import com.bandspin.relay.model.OxygenSummary
 import com.bandspin.relay.model.SleepStageSpan
-import com.bandspin.relay.model.SleepSummary
 import com.bandspin.relay.model.Spo2Point
 import com.bandspin.relay.model.TemperatureSummary
-import com.bandspin.relay.model.WearableSyncSchema
 import com.bandspin.relay.model.WorkoutBrief
 import com.bandspin.relay.util.LocalCalendarMath
-import com.bettermifitness.sync.data.api.SleepSession
-import com.bettermifitness.sync.data.api.SleepStage
 import com.bettermifitness.sync.data.api.WorkoutSession
 import com.bettermifitness.sync.data.localstore.CloudRecordMapper
 import com.bettermifitness.sync.data.localstore.LocalHealthRecord
@@ -35,26 +31,10 @@ import kotlin.math.roundToInt
  */
 object DailyPacketAggregator {
 
-    /** 上游 `health_record` 表中可能出现的全部 29 个细分存储指标键。 */
-    val ALL_STORE_METRICS: List<String> = buildList {
-        add(MetricKeys.HEART_RATE)
-        add(MetricKeys.RESTING_HEART_RATE)
-        add(MetricKeys.SLEEP)
-        add(MetricKeys.HRV)
-        add(MetricKeys.STEPS)
-        add(MetricKeys.DISTANCE)
-        add(MetricKeys.ACTIVE_CALORIES)
-        add(MetricKeys.SPO2)
-        add(MetricKeys.WORKOUTS)
-        add(MetricKeys.VO2_MAX)
-        addAll(CloudRecordMapper.familyMetrics(MetricKeys.TEMPERATURE))
-        addAll(CloudRecordMapper.familyMetrics(MetricKeys.BLOOD_PRESSURE))
-        addAll(CloudRecordMapper.familyMetrics(MetricKeys.WEIGHT))
-    }.distinct()
+    val ALL_STORE_METRICS = MetricKeys.ALL.flatMap(CloudRecordMapper::familyMetrics).distinct()
 
     private const val QUERY_BACKWARD_MARGIN_SEC: Long = 48L * 3_600L
     private const val QUERY_FORWARD_MARGIN_SEC: Long = 24L * 3_600L
-    private const val NAP_MAX_DURATION_MIN: Int = 180
 
     /**
      * 从 [LocalHealthRecordStore] 按本地日期范围 `[fromDateInclusive, toDateInclusive]` 只读聚合每日数据包。
@@ -66,6 +46,7 @@ object DailyPacketAggregator {
         fromDateInclusive: String,
         toDateInclusive: String,
         fallbackTzOffsetMin: Int,
+        enabledMetrics: Set<String> = MetricKeys.ALL,
     ): List<DailyPacket> {
         val fromDay = LocalCalendarMath.parseIsoDateToEpochDay(fromDateInclusive) ?: return emptyList()
         val toDay = LocalCalendarMath.parseIsoDateToEpochDay(toDateInclusive) ?: return emptyList()
@@ -79,6 +60,7 @@ object DailyPacketAggregator {
 
         val collected = ArrayList<LocalHealthRecord>()
         for (metric in ALL_STORE_METRICS) {
+            if (CloudRecordMapper.familyOf(metric) !in enabledMetrics) continue
             collected.addAll(
                 store.recordsInRange(
                     accountId = accountId,
@@ -93,6 +75,7 @@ object DailyPacketAggregator {
             fromDateInclusive = fromDateInclusive,
             toDateInclusive = toDateInclusive,
             fallbackTzOffsetMin = fallbackTzOffsetMin,
+            enabledMetrics = enabledMetrics,
         )
     }
 
@@ -104,6 +87,7 @@ object DailyPacketAggregator {
         fromDateInclusive: String? = null,
         toDateInclusive: String? = null,
         fallbackTzOffsetMin: Int = 480,
+        enabledMetrics: Set<String> = MetricKeys.ALL,
     ): List<DailyPacket> {
         if (records.isEmpty()) return emptyList()
         val fallbackOffsetSec = fallbackTzOffsetMin * LocalCalendarMath.SECONDS_PER_MINUTE
@@ -115,10 +99,10 @@ object DailyPacketAggregator {
             return acc
         }
 
-        val byFamily = records.groupBy { CloudRecordMapper.familyOf(it.metric) }
+        val byFamily = records.groupBy { CloudRecordMapper.familyOf(it.metric) }.filterKeys { it in enabledMetrics }
 
-        ingestWorkouts(byFamily[MetricKeys.WORKOUTS].orEmpty(), fallbackOffsetSec, ::bucketFor)
-        ingestSleep(byFamily[MetricKeys.SLEEP].orEmpty(), fallbackOffsetSec, ::bucketFor)
+        ingestWorkouts(byFamily[MetricKeys.WORKOUTS].orEmpty(), fallbackOffsetSec, enabledMetrics, ::bucketFor)
+        ingestSleep(byFamily[MetricKeys.SLEEP].orEmpty(), fallbackOffsetSec, MetricKeys.HRV in enabledMetrics, ::bucketFor)
         ingestHeartAndHrv(
             hrRecords = byFamily[MetricKeys.HEART_RATE].orEmpty(),
             rhrRecords = byFamily[MetricKeys.RESTING_HEART_RATE].orEmpty(),
@@ -139,18 +123,21 @@ object DailyPacketAggregator {
         ingestWeight(byFamily[MetricKeys.WEIGHT].orEmpty(), fallbackOffsetSec, ::bucketFor)
         ingestBloodPressure(byFamily[MetricKeys.BLOOD_PRESSURE].orEmpty(), fallbackOffsetSec, ::bucketFor)
 
+        // The first night in a page can start before midnight, outside the requested calendar range.
+        val oxygen = buckets.values.flatMap { it.spo2Samples }
         return buckets.values
             .filter { acc ->
                 (fromDateInclusive == null || acc.date >= fromDateInclusive) &&
                     (toDateInclusive == null || acc.date <= toDateInclusive)
             }
-            .mapNotNull { it.buildPacketOrNull() }
+            .mapNotNull { it.buildPacketOrNull(oxygen) }
             .sortedBy { it.date }
     }
 
     private fun ingestWorkouts(
         records: List<LocalHealthRecord>,
         fallbackOffsetSec: Int,
+        enabledMetrics: Set<String>,
         bucketFor: (String, Int, Long) -> DayAccumulator,
     ) {
         for (record in records) {
@@ -162,26 +149,52 @@ object DailyPacketAggregator {
             )
             val date = LocalCalendarMath.epochSecondsToLocalDate(session.startTime, offsetSec)
             val acc = bucketFor(date, offsetSec, record.observedAtSeconds)
-            acc.workouts += toWorkoutBrief(session)
+            acc.workouts += toWorkoutBrief(session, enabledMetrics)
 
-            // 将锻炼期间的逐秒心率按分钟降采样合入对应自然日的分钟级心率池（支持跨零点夜跑无缝归属）
-            val perMinuteBpm = HashMap<Long, MutableList<Double>>()
-            for (sample in session.heartRateSeries) {
-                if (sample.value in 30.0..250.0) {
-                    perMinuteBpm.getOrPut(sample.timeSec / 60L) { ArrayList() }.add(sample.value)
+            // Mi ingest carves these windows out of background buckets before storing them.
+            // Workout end is exclusive, whereas the stored background intervals end inclusively.
+            val interval = record.copy(endTimestampSeconds = session.endTime - 1, timezoneQuarterHours = null)
+            if (MetricKeys.STEPS in enabledMetrics) {
+                session.totalSteps?.takeIf { it > 0 }?.let {
+                    distributeIntervalByHour(interval, it.toDouble(), offsetSec, bucketFor, true) { day, hour, share ->
+                        day.stepsByHour[hour] += share
+                    }
                 }
             }
-            for ((minuteEpoch, values) in perMinuteBpm) {
-                val minuteSec = minuteEpoch * 60L
-                val sampleDate = LocalCalendarMath.epochSecondsToLocalDate(minuteSec, offsetSec)
-                val bpm = values.average().roundToInt()
-                bucketFor(sampleDate, offsetSec, record.observedAtSeconds)
-                    .addHeartRateMinuteSample(minuteSec, bpm, offsetSec)
+            if (MetricKeys.DISTANCE in enabledMetrics) {
+                session.distanceMeters?.takeIf { it > 0 }?.let {
+                    distributeIntervalByHour(interval, it, offsetSec, bucketFor) { day, _, share ->
+                        day.distanceMetersTotal += share
+                    }
+                }
+            }
+            if (MetricKeys.ACTIVE_CALORIES in enabledMetrics) {
+                session.caloriesKcal?.takeIf { it > 0 }?.let {
+                    distributeIntervalByHour(interval, it, offsetSec, bucketFor) { day, hour, share ->
+                        day.kcalByHour[hour] += share
+                    }
+                }
+            }
+
+            if (MetricKeys.HEART_RATE !in enabledMetrics) continue
+            var minute = Long.MIN_VALUE
+            var day = acc
+            for (sample in session.heartRateSeries) {
+                if (sample.value !in 20.0..250.0) continue
+                if (minute != sample.timeSec / 60L) {
+                    minute = sample.timeSec / 60L
+                    val sampleDate = LocalCalendarMath.epochSecondsToLocalDate(sample.timeSec, offsetSec)
+                    day = bucketFor(sampleDate, offsetSec, record.observedAtSeconds)
+                }
+                day.addHeartRateSample(sample.timeSec, sample.value, offsetSec, workout = true)
             }
         }
     }
 
-    private fun toWorkoutBrief(session: WorkoutSession): WorkoutBrief {
+    private fun toWorkoutBrief(session: WorkoutSession, enabledMetrics: Set<String>): WorkoutBrief {
+        val includeHeart = MetricKeys.HEART_RATE in enabledMetrics
+        val includeDistance = MetricKeys.DISTANCE in enabledMetrics
+        val includeSteps = MetricKeys.STEPS in enabledMetrics
         val zones = listOf(
             session.hrZoneWarmupSec ?: 0,
             session.hrZoneFatBurnSec ?: 0,
@@ -194,26 +207,29 @@ object DailyPacketAggregator {
             endSec = session.endTime,
             type = session.activityType,
             durationSec = (session.endTime - session.startTime).coerceAtLeast(0L).toInt(),
-            distanceM = session.distanceMeters?.takeIf { it > 0.0 }?.roundToInt(),
-            activeKcal = session.caloriesKcal?.takeIf { it > 0.0 }?.roundToInt(),
-            steps = session.totalSteps?.takeIf { it > 0 },
-            avgHrBpm = session.avgHeartRateBpm?.takeIf { it > 0 },
-            maxHrBpm = session.maxHeartRateBpm?.takeIf { it > 0 },
-            minHrBpm = session.minHeartRateBpm?.takeIf { it > 0 },
-            avgPaceSecKm = session.avgPaceSecPerKm?.takeIf { it > 0.0 }?.roundToInt(),
-            avgCadenceSpm = session.avgCadenceSpm?.takeIf { it > 0.0 }?.roundToInt(),
+            distanceM = session.distanceMeters?.takeIf { includeDistance && it > 0.0 }?.roundToInt(),
+            activeKcal = session.caloriesKcal?.takeIf { MetricKeys.ACTIVE_CALORIES in enabledMetrics && it > 0.0 }
+                ?.roundToInt(),
+            steps = session.totalSteps?.takeIf { includeSteps && it > 0 },
+            avgHrBpm = session.avgHeartRateBpm?.takeIf { includeHeart && it > 0 },
+            maxHrBpm = session.maxHeartRateBpm?.takeIf { includeHeart && it > 0 },
+            minHrBpm = session.minHeartRateBpm?.takeIf { includeHeart && it > 0 },
+            avgPaceSecKm = session.avgPaceSecPerKm?.takeIf { includeDistance && it > 0.0 }?.roundToInt(),
+            avgCadenceSpm = session.avgCadenceSpm?.takeIf { includeSteps && it > 0.0 }?.roundToInt(),
             elevationGainM = session.elevationGainM?.takeIf { it > 0.0 }?.roundToInt(),
-            vo2Max = session.vo2Max?.takeIf { it > 0.0 }?.let(LocalCalendarMath::round1),
+            vo2Max = session.vo2Max?.takeIf { MetricKeys.VO2_MAX in enabledMetrics && it > 0.0 }
+                ?.let(LocalCalendarMath::round1),
             trainEffect = session.trainEffect?.takeIf { it > 0.0 }?.let(LocalCalendarMath::round1),
             trainLoad = session.trainLoad?.takeIf { it > 0.0 }?.roundToInt(),
             recoverMin = session.recoverMinutes?.takeIf { it > 0 },
-            hrZonesSec = if (zones.any { it > 0 }) zones else emptyList(),
+            hrZonesSec = if (includeHeart && zones.any { it > 0 }) zones else emptyList(),
         )
     }
 
     private fun ingestSleep(
         records: List<LocalHealthRecord>,
         fallbackOffsetSec: Int,
+        includeHrv: Boolean,
         bucketFor: (String, Int, Long) -> DayAccumulator,
     ) {
         for (record in records) {
@@ -226,7 +242,8 @@ object DailyPacketAggregator {
             // 睡眠统一归属到醒来时刻（endTime）所在的本地自然日
             val wakeDate = LocalCalendarMath.epochSecondsToLocalDate(session.endTime, offsetSec)
             val acc = bucketFor(wakeDate, offsetSec, record.observedAtSeconds)
-            acc.sleepSessions += AttributedSleep(session, offsetSec)
+            val sleep = if (includeHrv) session else session.copy(avgHrvMs = null, minHrvMs = null, maxHrvMs = null)
+            acc.sleepSessions += AttributedSleep(sleep, offsetSec)
         }
     }
 
@@ -240,15 +257,15 @@ object DailyPacketAggregator {
         for (record in hrRecords) {
             val isSuppressed = (record.flags and CloudRecordMapper.FLAG_SUPPRESSED_BY_WORKOUT_HR) != 0L
             if (isSuppressed) continue
-            val bpm = record.value?.roundToInt()?.takeIf { it in 30..250 } ?: continue
+            val bpm = record.value?.takeIf { it in 20.0..250.0 } ?: continue
             val offsetSec = resolveOffsetSecondsFromMiUnits(record.timezoneQuarterHours, fallbackOffsetSec)
             val date = LocalCalendarMath.epochSecondsToLocalDate(record.timestampSeconds, offsetSec)
             bucketFor(date, offsetSec, record.observedAtSeconds)
-                .addHeartRateMinuteSample(record.timestampSeconds, bpm, offsetSec)
+                .addHeartRateSample(record.timestampSeconds, bpm, offsetSec, workout = false)
         }
 
         for (record in rhrRecords) {
-            val rhr = record.value?.roundToInt()?.takeIf { it in 30..200 } ?: continue
+            val rhr = record.value?.roundToInt()?.takeIf { it in 20..250 } ?: continue
             val offsetSec = resolveOffsetSecondsFromMiUnits(record.timezoneQuarterHours, fallbackOffsetSec)
             val date = LocalCalendarMath.epochSecondsToLocalDate(record.timestampSeconds, offsetSec)
             val acc = bucketFor(date, offsetSec, record.observedAtSeconds)
@@ -291,8 +308,7 @@ object DailyPacketAggregator {
     ) {
         for (record in stepsRecords) {
             val total = record.value?.takeIf { it > 0.0 } ?: continue
-            distributeIntervalByHour(record, total, fallbackOffsetSec, bucketFor) { acc, hour, share ->
-                acc.stepsTotal += share
+            distributeIntervalByHour(record, total, fallbackOffsetSec, bucketFor, wholeUnits = true) { acc, hour, share ->
                 acc.stepsByHour[hour] += share
             }
         }
@@ -307,7 +323,6 @@ object DailyPacketAggregator {
         for (record in calorieRecords) {
             val kcal = record.value?.takeIf { it > 0.0 } ?: continue
             distributeIntervalByHour(record, kcal, fallbackOffsetSec, bucketFor) { acc, hour, share ->
-                acc.activeKcalTotal += share
                 acc.kcalByHour[hour] += share
             }
         }
@@ -332,6 +347,7 @@ object DailyPacketAggregator {
         amount: Double,
         fallbackOffsetSec: Int,
         bucketFor: (String, Int, Long) -> DayAccumulator,
+        wholeUnits: Boolean = false,
         onSlice: (DayAccumulator, Int, Double) -> Unit,
     ) {
         val offsetSec = resolveOffsetSecondsFromMiUnits(record.timezoneQuarterHours, fallbackOffsetSec)
@@ -346,11 +362,17 @@ object DailyPacketAggregator {
             val localHourStart = localCursor.floorDiv(3_600L) * 3_600L
             val nextHourEpoch = (localHourStart + 3_600L) - offsetSec.toLong()
             val sliceEnd = min(endExclusive, max(cursor + 1L, nextHourEpoch))
-            val ratio = (sliceEnd - cursor).toDouble() / totalSpan
+            val share = if (wholeUnits) {
+                val before = (amount * (cursor - startSec) / totalSpan).roundToInt()
+                val after = (amount * (sliceEnd - startSec) / totalSpan).roundToInt()
+                (after - before).toDouble()
+            } else {
+                amount * (sliceEnd - cursor) / totalSpan
+            }
             val date = LocalCalendarMath.epochSecondsToLocalDate(cursor, offsetSec)
             val hour = LocalCalendarMath.localHourOfDay(cursor, offsetSec)
             val acc = bucketFor(date, offsetSec, record.observedAtSeconds)
-            onSlice(acc, hour, amount * ratio)
+            onSlice(acc, hour, share)
             cursor = sliceEnd
         }
     }
@@ -360,17 +382,15 @@ object DailyPacketAggregator {
         fallbackOffsetSec: Int,
         bucketFor: (String, Int, Long) -> DayAccumulator,
     ) {
+        val observedByTs = records.groupBy { it.timestampSeconds }.mapValues { (_, group) ->
+            group.maxOf { it.observedAtSeconds }
+        }
         for (sample in CloudRecordMapper.toTemperatureSamples(records)) {
             val offsetSec = resolveOffsetSecondsFromMiUnits(sample.tzIn15Min, fallbackOffsetSec)
             val date = LocalCalendarMath.epochSecondsToLocalDate(sample.timestamp, offsetSec)
-            val acc = bucketFor(date, offsetSec, 0L)
+            val acc = bucketFor(date, offsetSec, observedByTs[sample.timestamp] ?: 0L)
             sample.bodyCelsius?.takeIf { it in 30.0..45.0 }?.let { acc.bodyTemps += it }
             sample.skinCelsius?.takeIf { it in 15.0..45.0 }?.let { acc.skinTemps += it }
-        }
-        for (record in records) {
-            val offsetSec = resolveOffsetSecondsFromMiUnits(record.timezoneQuarterHours, fallbackOffsetSec)
-            val date = LocalCalendarMath.epochSecondsToLocalDate(record.timestampSeconds, offsetSec)
-            bucketFor(date, offsetSec, record.observedAtSeconds)
         }
     }
 
@@ -425,16 +445,17 @@ object DailyPacketAggregator {
         }
     }
 
-    private data class AttributedSleep(
-        val session: SleepSession,
-        val offsetSec: Int,
-    )
-
     private data class TimedSpo2(
         val timestampSec: Long,
         val minOfDay: Int,
         val pct: Int,
     )
+
+    private class HeartMinute(val slot: Int, val workout: Boolean) {
+        var sum = 0.0
+        var count = 0
+        val mean: Double get() = sum / count
+    }
 
     private class DayAccumulator(
         val date: String,
@@ -443,18 +464,16 @@ object DailyPacketAggregator {
         var maxObservedAtSec: Long = 0L
 
         val sleepSessions = ArrayList<AttributedSleep>()
-        val hrByEpochMinute = HashMap<Long, Int>()
-        val hr5mSum = IntArray(LocalCalendarMath.HR_SLOTS_PER_DAY)
-        val hr5mCount = IntArray(LocalCalendarMath.HR_SLOTS_PER_DAY)
+        private val hrByEpochMinute = HashMap<Long, HeartMinute>()
+        private var minBpm = Int.MAX_VALUE
+        private var maxBpm = Int.MIN_VALUE
         var restingBpm: Int? = null
         var latestRhrTimestamp: Long = Long.MIN_VALUE
         val hrvSamples = ArrayList<Double>()
 
         val spo2Samples = ArrayList<TimedSpo2>()
 
-        var stepsTotal: Double = 0.0
         var distanceMetersTotal: Double = 0.0
-        var activeKcalTotal: Double = 0.0
         val stepsByHour = DoubleArray(LocalCalendarMath.HOURS_PER_DAY)
         val kcalByHour = DoubleArray(LocalCalendarMath.HOURS_PER_DAY)
         var vo2Max: Double? = null
@@ -474,57 +493,51 @@ object DailyPacketAggregator {
             }
         }
 
-        fun addHeartRateMinuteSample(timestampSec: Long, bpm: Int, offsetSec: Int) {
-            val epochMinute = timestampSec / 60L
-            // 若同一分钟既有背景心率又有锻炼降采样心率，保留最新/首次写入并同步更新 5 分钟分桶
-            if (epochMinute in hrByEpochMinute) return
-            hrByEpochMinute[epochMinute] = bpm
-            val slot = LocalCalendarMath.localFiveMinSlot(timestampSec, offsetSec)
-            hr5mSum[slot] += bpm
-            hr5mCount[slot] += 1
+        fun addHeartRateSample(timestampSec: Long, bpm: Double, offsetSec: Int, workout: Boolean) {
+            // Workouts are ingested first. Preserve measured extrema without overweighting
+            // a dense workout stream relative to one-minute background readings.
+            val minute = hrByEpochMinute.getOrPut(timestampSec / 60L) {
+                HeartMinute(LocalCalendarMath.localFiveMinSlot(timestampSec, offsetSec), workout)
+            }
+            if (minute.workout && !workout) return
+            minute.sum += bpm
+            minute.count++
+            minBpm = minOf(minBpm, bpm.roundToInt())
+            maxBpm = maxOf(maxBpm, bpm.roundToInt())
         }
 
-        fun buildPacketOrNull(): DailyPacket? {
-            val (sleepSummary, sleepStageSpans, sleepHrvTriple) = buildSleepOutputs()
-            val heartSummary = buildHeartSummary(sleepHrvTriple)
-            val oxygenSummary = buildOxygenSummary(sleepSummary)
+        private fun heartRateCurve(): List<Int> {
+            if (hrByEpochMinute.isEmpty()) return emptyList()
+            val sums = DoubleArray(LocalCalendarMath.HR_SLOTS_PER_DAY)
+            val counts = IntArray(sums.size)
+            for (minute in hrByEpochMinute.values) {
+                sums[minute.slot] += minute.mean
+                counts[minute.slot]++
+            }
+            return List(sums.size) { if (counts[it] == 0) 0 else (sums[it] / counts[it]).roundToInt() }
+        }
+
+        fun buildPacketOrNull(oxygen: List<TimedSpo2>): DailyPacket? {
+            val sleep = aggregateSleep(sleepSessions)
+            val heartSummary = buildHeartSummary(sleep)
+            val oxygenSummary = buildOxygenSummary(sleep.stages, oxygen)
             val activitySummary = buildActivitySummary()
             val temperatureSummary = buildTemperatureSummary()
-
-            val hr5mList = if (hrByEpochMinute.isEmpty()) {
-                emptyList()
-            } else {
-                List(LocalCalendarMath.HR_SLOTS_PER_DAY) { idx ->
-                    val cnt = hr5mCount[idx]
-                    if (cnt == 0) 0 else (hr5mSum[idx].toDouble() / cnt).roundToInt()
-                }
-            }
 
             val spo2Points = spo2Samples
                 .groupBy { it.minOfDay }
                 .map { (minOfDay, list) -> Spo2Point(min = minOfDay, pct = list.minOf { it.pct }) }
                 .sortedBy { it.min }
 
-            val roundedSteps = stepsTotal.roundToInt()
-            val steps1hList = if (roundedSteps <= 0) {
-                emptyList()
-            } else {
-                stepsByHour.map { it.roundToInt() }
-            }
-
-            val roundedKcal = activeKcalTotal.roundToInt()
-            val kcal1hList = if (roundedKcal <= 0) {
-                emptyList()
-            } else {
-                kcalByHour.map { it.roundToInt() }
-            }
+            val steps1hList = roundedHours(stepsByHour)
+            val kcal1hList = roundedHours(kcalByHour)
 
             val packet = DailyPacket(
                 date = date,
                 tzOffsetMin = tzOffsetMin,
                 updatedAt = maxObservedAtSec,
                 summary = DailySummary(
-                    sleep = sleepSummary,
+                    sleep = sleep.summary,
                     heart = heartSummary,
                     oxygen = oxygenSummary,
                     activity = activitySummary,
@@ -534,121 +547,28 @@ object DailyPacketAggregator {
                     bloodPressure = bpSpots.sortedBy { it.timeSec },
                 ),
                 series = DailySeries(
-                    hr5m = hr5mList,
+                    hr5m = heartRateCurve(),
                     spo2Pts = spo2Points,
                     steps1h = steps1hList,
                     kcal1h = kcal1hList,
-                    sleepStages = sleepStageSpans,
+                    sleepStages = sleep.stages,
                 ),
             )
             return packet.takeIf { it.hasAnyData() }
         }
 
-        private fun buildSleepOutputs(): Triple<SleepSummary?, List<SleepStageSpan>, Triple<Int?, Int?, Int?>> {
-            if (sleepSessions.isEmpty()) {
-                return Triple(null, emptyList(), Triple(null, null, null))
-            }
-            val unique = sleepSessions.distinctBy { it.session.startTime to it.session.endTime }
-                .sortedBy { it.session.startTime }
-
-            val daytimeNaps = ArrayList<SleepSession>()
-            val nightCandidates = ArrayList<SleepSession>()
-            for (item in unique) {
-                val s = item.session
-                val spanMin = ((s.endTime - s.startTime) / 60L).toInt()
-                val wakeHour = LocalCalendarMath.localHourOfDay(s.endTime, item.offsetSec)
-                if (wakeHour in 12..21 && spanMin < NAP_MAX_DURATION_MIN) {
-                    daytimeNaps += s
-                } else {
-                    nightCandidates += s
-                }
-            }
-
-            val napMin = daytimeNaps.sumOf { computeSessionAsleepMin(it) }
-            val napCount = daytimeNaps.size
-
-            val allStageSpans = unique.flatMap { normalizeSleepStages(it.session) }
-                .sortedBy { it.startSec }
-
-            if (nightCandidates.isEmpty()) {
-                val napOnlySummary = SleepSummary(
-                    totalMin = 0,
-                    inBedMin = 0,
-                    napMin = napMin,
-                    napCount = napCount,
-                )
-                return Triple(napOnlySummary, allStageSpans, Triple(null, null, null))
-            }
-
-            var deepSec = 0L
-            var lightSec = 0L
-            var remSec = 0L
-            var awakeSec = 0L
-            var coarseAsleepMin = 0
-            var stageCount = 0
-            for (s in nightCandidates) {
-                if (s.stages.isEmpty()) {
-                    coarseAsleepMin += computeSessionAsleepMin(s)
-                } else {
-                    stageCount += s.stages.size
-                    for (st in s.stages) {
-                        val dur = (st.endTime - st.startTime).coerceAtLeast(0L)
-                        when (mapMiSleepStage(st.stage)) {
-                            WearableSyncSchema.SLEEP_STAGE_DEEP -> deepSec += dur
-                            WearableSyncSchema.SLEEP_STAGE_LIGHT -> lightSec += dur
-                            WearableSyncSchema.SLEEP_STAGE_REM -> remSec += dur
-                            WearableSyncSchema.SLEEP_STAGE_AWAKE -> awakeSec += dur
-                        }
-                    }
-                }
-            }
-            val deepMin = ((deepSec + 30L) / 60L).toInt()
-            val lightMin = ((lightSec + 30L) / 60L).toInt()
-            val remMin = ((remSec + 30L) / 60L).toInt()
-            val awakeMin = ((awakeSec + 30L) / 60L).toInt()
-            val totalAsleepMin = deepMin + lightMin + remMin + coarseAsleepMin
-
-            val bedSec = nightCandidates.minOf {
-                if (it.inBedStart in 1L..it.startTime) it.inBedStart else it.startTime
-            }
-            val wakeSec = nightCandidates.maxOf {
-                if (it.inBedEnd >= it.endTime) it.inBedEnd else it.endTime
-            }
-            val inBedSpanMin = max(totalAsleepMin + awakeMin, ((wakeSec - bedSec) / 60L).toInt())
-
-            val hrvAvg = nightCandidates.mapNotNull { it.avgHrvMs }.takeIf { it.isNotEmpty() }
-                ?.average()?.roundToInt()
-            val hrvMin = nightCandidates.mapNotNull { it.minHrvMs }.minOrNull()
-            val hrvMax = nightCandidates.mapNotNull { it.maxHrvMs }.maxOrNull()
-
-            val summary = SleepSummary(
-                totalMin = totalAsleepMin,
-                inBedMin = inBedSpanMin,
-                deepMin = deepMin,
-                lightMin = lightMin,
-                remMin = remMin,
-                awakeMin = awakeMin,
-                bedTimeSec = bedSec,
-                wakeTimeSec = wakeSec,
-                stageCount = stageCount,
-                napMin = napMin,
-                napCount = napCount,
-            )
-            return Triple(summary, allStageSpans, Triple(hrvAvg, hrvMin, hrvMax))
-        }
-
-        private fun buildHeartSummary(sleepHrv: Triple<Int?, Int?, Int?>): HeartSummary? {
+        private fun buildHeartSummary(sleep: DaySleep): HeartSummary? {
             val bpms = hrByEpochMinute.values
-            val hrvAvg = sleepHrv.first ?: hrvSamples.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
-            val hrvMin = sleepHrv.second ?: hrvSamples.minOrNull()?.roundToInt()
-            val hrvMax = sleepHrv.third ?: hrvSamples.maxOrNull()?.roundToInt()
-
-            if (bpms.isEmpty() && restingBpm == null && hrvAvg == null) return null
+            // Standalone HRV samples represent overnight averages, not measured extrema.
+            val hrvAvg = sleep.avgHrv ?: hrvSamples.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
+            val hrvMin = sleep.minHrv
+            val hrvMax = sleep.maxHrv
+            if (bpms.isEmpty() && restingBpm == null && hrvAvg == null && hrvMin == null && hrvMax == null) return null
             return HeartSummary(
                 restingBpm = restingBpm,
-                avgBpm = bpms.takeIf { it.isNotEmpty() }?.average()?.roundToInt(),
-                minBpm = bpms.minOrNull(),
-                maxBpm = bpms.maxOrNull(),
+                avgBpm = if (bpms.isEmpty()) null else (bpms.sumOf { it.mean } / bpms.size).roundToInt(),
+                minBpm = minBpm.takeIf { bpms.isNotEmpty() },
+                maxBpm = maxBpm.takeIf { bpms.isNotEmpty() },
                 sampleCount = bpms.size,
                 hrvAvgMs = hrvAvg,
                 hrvMinMs = hrvMin,
@@ -656,29 +576,37 @@ object DailyPacketAggregator {
             )
         }
 
-        private fun buildOxygenSummary(sleepSummary: SleepSummary?): OxygenSummary? {
-            if (spo2Samples.isEmpty()) return null
-            val bedSec = sleepSummary?.bedTimeSec
-            val wakeSec = sleepSummary?.wakeTimeSec
-            val sleepMin = if (bedSec != null && wakeSec != null && wakeSec > bedSec) {
-                spo2Samples.filter { it.timestampSec in bedSec..wakeSec }.minOfOrNull { it.pct }
-            } else {
-                null
-            }
+        private fun buildOxygenSummary(stages: List<SleepStageSpan>, all: List<TimedSpo2>): OxygenSummary? {
+            val asleep = stages.filter { !it.nap && it.asleep }
+            val sleepMin = if (asleep.isEmpty()) null else all.asSequence()
+                .filter { it.timestampSec >= asleep.first().startSec && it.timestampSec < asleep.last().endSec }
+                .filter { sample -> asleep.any { sample.timestampSec in it.startSec until it.endSec } }
+                .minOfOrNull { it.pct }
+            if (spo2Samples.isEmpty() && sleepMin == null) return null
             return OxygenSummary(
-                avgPct = spo2Samples.map { it.pct }.average().roundToInt(),
-                minPct = spo2Samples.minOf { it.pct },
-                maxPct = spo2Samples.maxOf { it.pct },
+                avgPct = spo2Samples.takeIf { it.isNotEmpty() }?.map { it.pct }?.average()?.roundToInt(),
+                minPct = spo2Samples.minOfOrNull { it.pct },
+                maxPct = spo2Samples.maxOfOrNull { it.pct },
                 sleepMinPct = sleepMin,
                 sampleCount = spo2Samples.size,
             )
         }
 
+        private fun roundedHours(hours: DoubleArray): List<Int> {
+            if (hours.none { it > 0.0 }) return emptyList()
+            var total = 0.0
+            return hours.map { amount ->
+                val before = total.roundToInt()
+                total += amount
+                total.roundToInt() - before
+            }
+        }
+
         private fun buildActivitySummary(): ActivitySummary? {
-            val steps = stepsTotal.roundToInt()
-            val distM = distanceMetersTotal.roundToInt()
-            val kcal = activeKcalTotal.roundToInt()
-            if (steps <= 0 && distM <= 0 && kcal <= 0 && vo2Max == null) return null
+            val steps = stepsByHour.sum().takeIf { it > 0.0 }?.roundToInt()
+            val distM = distanceMetersTotal.takeIf { it > 0.0 }?.roundToInt()
+            val kcal = kcalByHour.sum().takeIf { it > 0.0 }?.roundToInt()
+            if (steps == null && distM == null && kcal == null && vo2Max == null) return null
             return ActivitySummary(
                 steps = steps,
                 distanceM = distM,
@@ -697,48 +625,5 @@ object DailyPacketAggregator {
                 skinMaxC = skinTemps.maxOrNull()?.let(LocalCalendarMath::round2),
             )
         }
-    }
-
-    private fun computeSessionAsleepMin(session: SleepSession): Int {
-        if (session.stages.isEmpty()) {
-            return ((session.endTime - session.startTime) / 60L).toInt().coerceAtLeast(0)
-        }
-        var asleepSec = 0L
-        for (st in session.stages) {
-            if (mapMiSleepStage(st.stage) != WearableSyncSchema.SLEEP_STAGE_AWAKE) {
-                asleepSec += (st.endTime - st.startTime).coerceAtLeast(0L)
-            }
-        }
-        return ((asleepSec + 30L) / 60L).toInt()
-    }
-
-    private fun normalizeSleepStages(session: SleepSession): List<SleepStageSpan> {
-        if (session.stages.isEmpty()) {
-            return listOf(
-                SleepStageSpan(
-                    startSec = session.startTime,
-                    endSec = session.endTime,
-                    stage = WearableSyncSchema.SLEEP_STAGE_LIGHT,
-                ),
-            )
-        }
-        return session.stages
-            .filter { it.endTime > it.startTime }
-            .sortedBy { it.startTime }
-            .map { st: SleepStage ->
-                SleepStageSpan(
-                    startSec = st.startTime,
-                    endSec = st.endTime,
-                    stage = mapMiSleepStage(st.stage),
-                )
-            }
-    }
-
-    private fun mapMiSleepStage(miStage: Int): Int = when (miStage) {
-        2 -> WearableSyncSchema.SLEEP_STAGE_DEEP
-        3 -> WearableSyncSchema.SLEEP_STAGE_LIGHT
-        4 -> WearableSyncSchema.SLEEP_STAGE_REM
-        5, 1, 0 -> WearableSyncSchema.SLEEP_STAGE_AWAKE
-        else -> WearableSyncSchema.SLEEP_STAGE_LIGHT
     }
 }

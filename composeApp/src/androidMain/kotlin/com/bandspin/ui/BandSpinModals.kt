@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bandspin.relay.token.ConnectionTokenCodec
+import com.bandspin.relay.token.ParsedConnectionToken
 import com.bettermifitness.sync.ui.login.LoginViewModel
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
@@ -336,7 +337,9 @@ fun EditConnectionTokenSheet(
     LaunchedEffect(visible, initialToken) {
         if (visible) draft = initialToken
     }
-    val isValid = ConnectionTokenCodec.isValid(draft)
+    val parsed = ConnectionTokenCodec.parse(draft)
+    val clearing = initialToken.isNotBlank() && draft.isBlank()
+    val canSave = parsed != null || clearing
 
     GlasmioBottomSheet(
         visible = visible,
@@ -352,10 +355,10 @@ fun EditConnectionTokenSheet(
         ) {
             SheetHeaderBar(
                 title = "连接口令",
-                confirmEnabled = isValid,
+                confirmEnabled = canSave,
                 onCancel = onDismiss,
                 onConfirm = {
-                    if (isValid) {
+                    if (canSave) {
                         onSaveToken(draft.trim())
                     }
                 },
@@ -375,7 +378,7 @@ fun EditConnectionTokenSheet(
                 value = draft,
                 onValueChange = { draft = it },
                 placeholder = "粘贴连接口令或同步地址",
-                showValidCheck = isValid,
+                showValidCheck = parsed != null,
                 showPastePill = true,
                 pureWhiteSurface = true,
                 onPasteClick = {
@@ -388,12 +391,17 @@ fun EditConnectionTokenSheet(
                     }
                 },
                 onDone = {
-                    if (isValid) onSaveToken(draft.trim())
+                    if (canSave) onSaveToken(draft.trim())
                 },
             )
 
             Text(
-                text = "支持短连接口令或标准 HTTPS 同步地址。保存后下次同步立即生效。",
+                text = when {
+                    clearing -> "保存后停止投递，保留本机数据。"
+                    parsed is ParsedConnectionToken.RemoteEndpoint ->
+                        "下次同步将向 ${parsed.maskedLabel} 发送健康数据。清空并保存可停止投递。"
+                    else -> "支持短连接口令或标准 HTTPS 同步地址。保存后下次同步立即生效。"
+                },
                 style = BandSpinTypography.Footnote,
                 color = BandSpinColors.LabelSecondary,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),

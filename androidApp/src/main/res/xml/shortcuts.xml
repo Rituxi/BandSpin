@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/sync_now_shortcut_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.bettermifitness.sync"
+            android:targetPackage="com.bandspin.sync"
             android:targetClass="com.bettermifitness.sync.SyncShortcutActivity" />
         <categories android:name="android.shortcut.conversation" />
     </shortcut>

@@ -18,6 +18,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 
+/** Optional post-ingest work completes before a worker can leave the process. */
+fun interface SyncCompletionListener {
+    suspend fun afterSync(accountId: String)
+}
+
 /**
  * Shared sync policy for UI, background tasks, and Shortcuts.
  * Depends on ISP ports so unit tests inject fakes without DataStore / Health SDKs.
@@ -38,6 +43,8 @@ class SyncCoordinator(
     private val healthPermissions: HealthPermissionRequester,
     private val runners: Map<SyncMethod, SyncSourceRunner>,
     private val notifications: NotificationPolicy? = null,
+    private val completionListener: SyncCompletionListener? = null,
+    private val outcomeMessage: (SyncOutcome) -> String? = SyncOutcome::userMessage,
 ) {
     private val runMutex = Mutex()
 
@@ -129,6 +136,9 @@ class SyncCoordinator(
                     internal = internal,
                     autoSync = requireAutoSync && !userInitiated,
                 )
+                if (outcome is SyncOutcome.Success || outcome is SyncOutcome.PartialSuccess) {
+                    internal.boundAccountId?.let { completionListener?.afterSync(it) }
+                }
             }
             return outcome
         } finally {
@@ -397,7 +407,7 @@ class SyncCoordinator(
         // real result alone instead of stamping it over with "nothing to do".
         if (outcome is SyncOutcome.Skipped) return
         val status = outcome.toStatusCode()
-        val message = outcome.userMessage()
+        val message = outcomeMessage(outcome)
         if (recordAsBackground) {
             syncPreferences.updateLastBackgroundSyncOutcome(status, message)
             syncPreferences.updateLastBackgroundSync(Clock.System.now().toString())

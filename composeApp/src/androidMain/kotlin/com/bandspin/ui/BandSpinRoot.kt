@@ -44,7 +44,10 @@ import com.bandspin.platform.SystemIntegrationHelper
 import com.bandspin.platform.TileAddOutcome
 import com.bandspin.relay.BandSpinRelayCoordinator
 import com.bandspin.relay.ledger.DeliveryLedgerStore
+import com.bandspin.relay.ledger.PersistedRelayData
 import com.bandspin.relay.ledger.RelaySettingsSnapshot
+import com.bandspin.relay.model.DailyPacket
+import com.bandspin.relay.model.WearableSyncSchema
 import com.bandspin.relay.token.ConnectionTokenCodec
 import com.bandspin.relay.token.ParsedConnectionToken
 import com.bettermifitness.sync.App
@@ -53,7 +56,11 @@ import com.bettermifitness.sync.AutoSyncSchedule
 import com.bettermifitness.sync.data.MiSessionManager
 import com.bettermifitness.sync.data.preferences.SyncPreferences
 import com.bettermifitness.sync.data.preferences.TokenStore
+import com.bettermifitness.sync.navigation.AuthBootstrap
 import com.bettermifitness.sync.navigation.AuthBootstrapGate
+import com.bettermifitness.sync.navigation.restoreAuth
+import com.bettermifitness.sync.notifications.AppNotificationKind
+import com.bettermifitness.sync.notifications.NotificationNavigation
 import com.bettermifitness.sync.sync.SyncCoordinator
 import com.bettermifitness.sync.sync.SyncOutcome
 import com.bettermifitness.sync.ui.login.LoginStep
@@ -69,19 +76,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
-
-private enum class BandSpinAuthStage {
-    Bootstrapping,
-    SignedOut,
-    SignedIn,
-}
-
-internal enum class ActiveScreen(val order: Int) {
-    Login(0),
-    Verify(1),
-    Token(2),
-    Home(3),
-}
 
 private data class LiveScaffoldContext(
     val activeScreen: ActiveScreen,
@@ -101,7 +95,7 @@ private data class LiveScaffoldCallbacks(
     val onEnterPreviewMode: () -> Unit,
     val onToggleAutoSync: (Boolean) -> Unit,
     val onTriggerSync: () -> Unit,
-    val onTriggerRelayOnly: () -> Unit,
+    val saveToken: suspend (String) -> Boolean,
     val onPerformLogout: () -> Unit,
     val onCopyLatestPacketSample: () -> Unit,
 )
@@ -112,10 +106,11 @@ private data class LiveScaffoldCallbacks(
 @Composable
 fun BandSpinRoot() {
     val ledgerStore = koinInject<DeliveryLedgerStore>()
-    val relaySettings by ledgerStore.snapshot.collectAsState()
+    val data by ledgerStore.snapshot.collectAsState()
     val scope = rememberCoroutineScope()
+    val relayData = data ?: return
 
-    if (relaySettings.useLegacyUi) {
+    if (relayData.useLegacyUi) {
         LegacyUiHostWithReturnPill(
             onReturnToBandSpinUi = {
                 scope.launch { ledgerStore.setUseLegacyUi(false) }
@@ -163,7 +158,7 @@ fun BandSpinRoot() {
         } else {
             BandSpinLiveFlow(
                 ledgerStore = ledgerStore,
-                relaySettings = relaySettings,
+                relayData = relayData,
                 toastMessage = toastMessage,
                 onShowToast = showToast,
                 onEnterPreviewMode = {
@@ -206,7 +201,7 @@ private fun LegacyUiHostWithReturnPill(
 @Composable
 private fun BandSpinLiveFlow(
     ledgerStore: DeliveryLedgerStore,
-    relaySettings: RelaySettingsSnapshot,
+    relayData: PersistedRelayData,
     toastMessage: String?,
     onShowToast: (String) -> Unit,
     onEnterPreviewMode: () -> Unit,
@@ -230,29 +225,30 @@ private fun BandSpinLiveFlow(
 
     var authStage by remember {
         mutableStateOf(
-            if (sessionManager.isActive) BandSpinAuthStage.SignedIn else BandSpinAuthStage.Bootstrapping,
+            if (sessionManager.isActive) AuthBootstrap.LoggedIn else AuthBootstrap.Loading,
         )
     }
     var accountLabel by remember { mutableStateOf("") }
-    var clipboardText by remember { mutableStateOf<String?>(null) }
     var batteryUnrestricted by remember {
         mutableStateOf(SystemIntegrationHelper.isIgnoringBatteryOptimizations(context))
     }
 
     LaunchedEffect(Unit) {
-        authStage = if (sessionManager.isActive) {
-            BandSpinAuthStage.SignedIn
-        } else {
-            restoreSavedSession(sessionManager, tokenStore)
-        }
+        authStage = restoreAuth(sessionManager, tokenStore)
         accountLabel = resolveAccountLabel(sessionManager, tokenStore, loginState.email)
         AuthBootstrapGate.ready = true
+    }
+
+    val notification = NotificationNavigation.destination
+    LaunchedEffect(notification, authStage) {
+        if (authStage == AuthBootstrap.Loading || notification == null) return@LaunchedEffect
+        NotificationNavigation.consume()
+        if (notification == AppNotificationKind.DESTINATION_LOGIN) authStage = AuthBootstrap.LoggedOut
     }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                clipboardText = SystemIntegrationHelper.readClipboardPlainText(context)
                 batteryUnrestricted = SystemIntegrationHelper.isIgnoringBatteryOptimizations(context)
             }
         }
@@ -264,8 +260,7 @@ private fun BandSpinLiveFlow(
         if (loginState.loginSucceeded) {
             loginViewModel.consumeLoginSuccess()
             accountLabel = resolveAccountLabel(sessionManager, tokenStore, loginState.email)
-            authStage = BandSpinAuthStage.SignedIn
-            clipboardText = SystemIntegrationHelper.readClipboardPlainText(context)
+            authStage = AuthBootstrap.LoggedIn
             onShowToast("小米账号已连接")
         }
     }
@@ -273,29 +268,45 @@ private fun BandSpinLiveFlow(
     LaunchedEffect(syncCoordinator) {
         syncCoordinator.completedOutcomes.collect { completed ->
             if (!completed.recordAsBackground) {
-                when (val out = completed.outcome) {
+                when (completed.outcome) {
                     is SyncOutcome.Success -> onShowToast("已同步最新手环数据")
                     is SyncOutcome.PartialSuccess -> onShowToast("已完成部分数据同步")
                     is SyncOutcome.NotLoggedIn -> onShowToast("小米登录已过期，请重新验证")
-                    is SyncOutcome.Failed -> onShowToast(out.message ?: "同步遇到网络波动，请稍后重试")
+                    is SyncOutcome.Failed -> onShowToast("同步遇到网络波动，请稍后重试")
                     else -> Unit
                 }
             }
         }
     }
 
-    if (authStage == BandSpinAuthStage.Bootstrapping || !relaySettings.ready) {
+    if (authStage == AuthBootstrap.Loading) {
         Box(modifier = Modifier.fillMaxSize().background(BandSpinColors.PlainBackground))
         return
     }
 
+    val accountId = sessionManager.activeUserIdOrNull.takeIf { authStage == AuthBootstrap.LoggedIn }
+    val relaySettings = relayData.settingsFor(accountId)
     val activeScreen = when {
-        authStage == BandSpinAuthStage.SignedOut -> when (loginState.step) {
+        authStage == AuthBootstrap.LoggedOut -> when (loginState.step) {
             LoginStep.Otp, LoginStep.Captcha -> ActiveScreen.Verify
             else -> ActiveScreen.Login
         }
-        !relaySettings.tokenOnboardingCompleted && !relaySettings.hasValidToken -> ActiveScreen.Token
+        accountId != null && !relaySettings.account.tokenOnboardingCompleted -> ActiveScreen.Token
         else -> ActiveScreen.Home
+    }
+
+    var clipboardText by remember(accountId, activeScreen) { mutableStateOf<String?>(null) }
+    if (activeScreen == ActiveScreen.Token) {
+        DisposableEffect(lifecycleOwner, context, accountId) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    clipboardText = SystemIntegrationHelper.readClipboardPlainText(context)
+                        ?.takeIf(ConnectionTokenCodec::looksLikeClipboardCandidate)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
     }
 
     val scaffoldCtx = LiveScaffoldContext(
@@ -332,34 +343,65 @@ private fun BandSpinLiveFlow(
                         requestHealthPermissions = false,
                         resetProgress = true,
                         userInitiated = true,
+                        expectedUserId = accountId,
                     )
                 }
             }
         },
-        onTriggerRelayOnly = {
-            scope.launch { relayCoordinator.flushPendingDays() }
+        saveToken = { token ->
+            if (accountId == null || sessionManager.activeUserIdOrNull != accountId) {
+                onShowToast("请重新登录小米账号")
+                false
+            } else {
+                try {
+                    ledgerStore.saveConnectionToken(accountId, token)
+                    sessionManager.activeUserIdOrNull == accountId
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    onShowToast("配置保存失败，请重试")
+                    false
+                }
+            }
         },
         onPerformLogout = {
             scope.launch {
-                val cleared = runCatching { tokenStore.clear() }.getOrDefault(false)
-                sessionManager.clear()
-                if (cleared) {
-                    AutoSyncPlatform.cancelManualSync()
+                val cleared = try {
+                    tokenStore.clear()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    sessionManager.clear()
                 }
+                if (!cleared) {
+                    onShowToast("退出失败，请重试")
+                    return@launch
+                }
+                AutoSyncPlatform.cancelManualSync()
                 loginViewModel.onPasswordChange("")
                 loginViewModel.goBackToCredentials()
-                authStage = BandSpinAuthStage.SignedOut
+                accountLabel = ""
+                authStage = AuthBootstrap.LoggedOut
                 onShowToast("已退出小米账号")
             }
         },
         onCopyLatestPacketSample = {
             scope.launch {
-                val report = relayCoordinator.lastReport.value ?: relayCoordinator.flushPendingDays()
-                val latest = report.latestPackets.lastOrNull()
+                val latest = try {
+                    accountId?.let { relayCoordinator.latestPacketForCopy(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    onShowToast("读取本机数据失败，请重试")
+                    return@launch
+                }
+                if (sessionManager.activeUserIdOrNull != accountId) return@launch
                 if (latest == null) {
                     onShowToast("本地暂无已聚合的手环数据，请先同步一次")
                 } else {
-                    val jsonText = latest.canonicalContentJson()
+                    val jsonText = WearableSyncSchema.json.encodeToString(DailyPacket.serializer(), latest)
                     val copied = SystemIntegrationHelper.copyPlainTextToClipboard(
                         context = context,
                         label = "BandSpin DailyPacket (${latest.date})",
@@ -397,8 +439,8 @@ private fun BandSpinLiveScaffold(
 
     var otpInput by remember(loginState.step) { mutableStateOf("") }
     var captchaInput by remember(loginState.step, loginState.captchaIck) { mutableStateOf("") }
-    var tokenDraft by remember(relaySettings.rawConnectionToken) {
-        mutableStateOf(relaySettings.rawConnectionToken)
+    var tokenDraft by remember(relaySettings.accountId, relaySettings.account.rawConnectionToken) {
+        mutableStateOf(relaySettings.account.rawConnectionToken)
     }
     var tokenSubmitting by remember { mutableStateOf(false) }
 
@@ -489,11 +531,13 @@ private fun BandSpinLiveScaffold(
                     )
                     ActiveScreen.Token -> {
                         val clipCandidate = ConnectionTokenCodec.looksLikeClipboardCandidate(ctx.clipboardText)
+                        val destination = ConnectionTokenCodec.parse(tokenDraft.ifBlank { ctx.clipboardText.orEmpty() })
                         BandSpinTokenScreen(
                             state = TokenScreenState(
                                 tokenInput = tokenDraft,
                                 isTokenValid = ConnectionTokenCodec.isValid(tokenDraft),
                                 hasClipboardCandidate = clipCandidate,
+                                destinationHost = (destination as? ParsedConnectionToken.RemoteEndpoint)?.maskedLabel,
                                 isSubmitting = tokenSubmitting,
                                 showBackButton = false,
                             ),
@@ -516,10 +560,12 @@ private fun BandSpinLiveScaffold(
                                     if (ConnectionTokenCodec.isValid(effective)) {
                                         tokenSubmitting = true
                                         scope.launch {
-                                            ledgerStore.saveConnectionToken(effective)
-                                            callbacks.onToggleAutoSync(true)
+                                            val saved = callbacks.saveToken(effective)
                                             tokenSubmitting = false
-                                            callbacks.onTriggerSync()
+                                            if (saved) {
+                                                callbacks.onToggleAutoSync(true)
+                                                callbacks.onTriggerSync()
+                                            }
                                         }
                                     } else {
                                         callbacks.onShowToast("请粘贴有效的连接口令或 HTTPS 同步地址")
@@ -527,7 +573,7 @@ private fun BandSpinLiveScaffold(
                                 },
                                 onSkipForLater = {
                                     scope.launch {
-                                        ledgerStore.markTokenOnboardingCompleted()
+                                        if (!callbacks.saveToken("")) return@launch
                                         callbacks.onToggleAutoSync(true)
                                         callbacks.onShowToast("可随时在主页点击「连接口令」补充配置")
                                         callbacks.onTriggerSync()
@@ -647,15 +693,15 @@ private fun LiveModalOverlays(
     )
     EditConnectionTokenSheet(
         visible = vis.showEditTokenSheet,
-        initialToken = relaySettings.rawConnectionToken,
+        initialToken = relaySettings.account.rawConnectionToken,
         onReadClipboard = { SystemIntegrationHelper.readClipboardPlainText(context) },
         onDismiss = dismissActions.onDismissEditToken,
         onSaveToken = { nextToken ->
-            dismissActions.onDismissEditToken()
             scope.launch {
-                ledgerStore.saveConnectionToken(nextToken)
-                callbacks.onShowToast("连接口令已更新")
-                callbacks.onTriggerRelayOnly()
+                if (callbacks.saveToken(nextToken)) {
+                    dismissActions.onDismissEditToken()
+                    callbacks.onShowToast(if (nextToken.isEmpty()) "已停止云端投递" else "连接口令已更新")
+                }
             }
         },
         onShowToast = callbacks.onShowToast,
@@ -696,8 +742,8 @@ private fun LiveHomePane(
         !ctx.prefsAutoSync -> BandSpinHomeVisualState.Paused
         else -> BandSpinHomeVisualState.Active
     }
-    val (tokenStatusText, tokenNeedsSetup) = when (relaySettings.parsedToken) {
-        is ParsedConnectionToken.RemoteEndpoint -> "已连接" to false
+    val (tokenStatusText, tokenNeedsSetup) = when (relaySettings.account.parsedToken) {
+        is ParsedConnectionToken.RemoteEndpoint -> "已配置" to false
         is ParsedConnectionToken.LocalPreview -> "预览口令" to false
         null -> "未配置" to true
     }
@@ -768,43 +814,17 @@ private fun buildSyncCaption(
     } else {
         "上次更新：${RelativeTime.format(lastSyncIso)}"
     }
+    val account = relaySettings.account
     return when {
-        !relaySettings.lastRelayError.isNullOrBlank() ->
+        account.lastRelayError != null && !account.isRemoteEndpointConfigured ->
+            "$timeLabel · 本机数据整理失败"
+        !account.lastRelayError.isNullOrBlank() || account.pendingDates.isNotEmpty() ->
             "$timeLabel · 投递待重试"
-        relaySettings.isRemoteEndpointConfigured && relaySettings.lastAggregatedDays > 0 &&
-            relaySettings.lastPendingDays == 0 ->
+        account.isRemoteEndpointConfigured && account.delivered.isNotEmpty() ->
             "$timeLabel · 云端已同步"
-        relaySettings.lastAggregatedDays > 0 ->
-            "$timeLabel · 本机已就绪 ${relaySettings.lastAggregatedDays} 天数据"
+        account.lastAggregatedDays > 0 ->
+            "$timeLabel · 本机已就绪 ${account.lastAggregatedDays} 天数据"
         else -> timeLabel
-    }
-}
-
-private suspend fun restoreSavedSession(
-    sessionManager: MiSessionManager,
-    tokenStore: TokenStore,
-): BandSpinAuthStage {
-    tokenStore.credentials.backfillPlatformDeviceIdIfPresent()
-    if (sessionManager.isActive) return BandSpinAuthStage.SignedIn
-    val creds = tokenStore.loadCredentials()
-    if (creds == null) {
-        try {
-            tokenStore.clear()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // 下次冷启动继续尝试清理残留凭据
-        }
-        return BandSpinAuthStage.SignedOut
-    }
-    return if (creds.serviceToken.isNotBlank() &&
-        creds.userId.isNotBlank() &&
-        creds.ssecurity.isNotBlank()
-    ) {
-        sessionManager.activate(creds)
-        BandSpinAuthStage.SignedIn
-    } else {
-        BandSpinAuthStage.SignedOut
     }
 }
 

@@ -2,6 +2,7 @@ package com.bandspin.relay.token
 
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import io.ktor.http.Url
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -14,15 +15,16 @@ import kotlinx.serialization.json.Json
  *   所有投递目标 URL 与鉴权密钥均由用户粘贴的连接口令自包含携带。
  * - 支持三种合法格式：
  *   1. `bs1_<Base64Url>`：正式自包含短口令，解码后包含目标 HTTPS 投递地址与可选 Bearer 密钥；
- *   2. `https://...`（及本地开发调试用的 `http://localhost` / `127.0.0.1` / `10.0.2.2`）：
+ *   2. `https://...`：
  *      标准同步地址，支持通过 URL Fragment `#k=<secret>` 或 `#token=<secret>` 携带密钥（发送请求前自动剥离至请求头）；
- *   3. `sync_<8位以上字母数字>`：UI 预览与离线体验口令，在云端中转站尚未部署时即可完整体验界面与本地数据聚合。
+ *   3. `sync_<6位以上字母数字>`：仅用于离线预览。
  */
 object ConnectionTokenCodec {
 
     const val BS1_PREFIX: String = "bs1_"
     const val PREVIEW_PREFIX: String = "sync_"
     private const val MIN_PREVIEW_SUFFIX_LEN: Int = 6
+    private val hostPattern = Regex("""[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+""")
 
     private val tokenJson = Json {
         ignoreUnknownKeys = true
@@ -50,6 +52,7 @@ object ConnectionTokenCodec {
         val validated = parseHttpEndpoint(endpointUrl.trim())
             ?: throw IllegalArgumentException("Invalid endpoint URL for bs1 token")
         val effectiveKey = bearerKey?.trim()?.takeIf { it.isNotEmpty() } ?: validated.extractedSecret
+        require(validSecret(effectiveKey)) { "Invalid bearer key" }
         val payload = Bs1Payload(
             url = validated.cleanUrl,
             key = effectiveKey,
@@ -66,10 +69,9 @@ object ConnectionTokenCodec {
     fun parse(rawInput: String): ParsedConnectionToken? {
         val trimmed = rawInput.trim()
         return when {
-            trimmed.isEmpty() -> null
+            trimmed.isEmpty() || trimmed.length > 4096 -> null
             trimmed.startsWith(BS1_PREFIX, ignoreCase = true) -> parseBs1(trimmed)
-            trimmed.startsWith("https://", ignoreCase = true) ||
-                trimmed.startsWith("http://", ignoreCase = true) -> parseDirectUrl(trimmed)
+            trimmed.startsWith("https://", ignoreCase = true) -> parseDirectUrl(trimmed)
             previewTokenRegex.matches(trimmed) -> ParsedConnectionToken.LocalPreview(
                 rawToken = trimmed,
                 maskedLabel = maskTokenTail(trimmed),
@@ -90,18 +92,9 @@ object ConnectionTokenCodec {
     fun looksLikeClipboardCandidate(clipboardText: String?): Boolean {
         val candidate = clipboardText?.trim()?.takeIf { it.length in 8..2048 && '\n' !in it }
             ?: return false
-        if (candidate.startsWith("https://sts-hlth.io.mi.com", ignoreCase = true)) {
-            return false
-        }
-        return when {
-            candidate.startsWith(BS1_PREFIX, ignoreCase = true) -> parseBs1(candidate) != null
-            previewTokenRegex.matches(candidate) -> true
-            candidate.startsWith("https://", ignoreCase = true) -> parseDirectUrl(candidate) != null
-            candidate.startsWith("http://localhost", ignoreCase = true) ||
-                candidate.startsWith("http://127.0.0.1", ignoreCase = true) ||
-                candidate.startsWith("http://10.0.2.2", ignoreCase = true) -> parseDirectUrl(candidate) != null
-            else -> false
-        }
+        // Ordinary URLs on the clipboard must never become one-tap upload targets.
+        return (candidate.startsWith(BS1_PREFIX, ignoreCase = true) || previewTokenRegex.matches(candidate)) &&
+            isValid(candidate)
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -121,16 +114,18 @@ object ConnectionTokenCodec {
             }.getOrNull() ?: return null
             val endpoint = parseHttpEndpoint(payload.url) ?: return null
             val secret = payload.key?.trim()?.takeIf { it.isNotEmpty() } ?: endpoint.extractedSecret
+            if (!validSecret(secret)) return null
             ParsedConnectionToken.RemoteEndpoint(
                 rawToken = trimmed,
                 endpointUrl = endpoint.cleanUrl,
                 bearerToken = secret,
-                maskedLabel = payload.label?.takeIf { it.isNotBlank() } ?: endpoint.hostLabel,
+                maskedLabel = endpoint.hostLabel,
             )
         } else {
             val parts = decodedText.split('|', limit = 2)
             val endpoint = parseHttpEndpoint(parts[0].trim()) ?: return null
             val secret = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: endpoint.extractedSecret
+            if (!validSecret(secret)) return null
             ParsedConnectionToken.RemoteEndpoint(
                 rawToken = trimmed,
                 endpointUrl = endpoint.cleanUrl,
@@ -157,37 +152,32 @@ object ConnectionTokenCodec {
     )
 
     private fun parseHttpEndpoint(rawUrl: String): ValidatedEndpoint? {
-        if (rawUrl.any { it.isWhitespace() }) return null
+        if (!rawUrl.startsWith("https://", ignoreCase = true) ||
+            rawUrl.getOrNull(8) in listOf(null, '/', '?', '#') ||
+            rawUrl.any { it.isWhitespace() || it.isISOControl() || it == '\\' }
+        ) return null
         val fragmentSplit = rawUrl.split('#', limit = 2)
         val withoutFragment = fragmentSplit[0]
         val fragment = fragmentSplit.getOrNull(1)
 
-        val isHttps = withoutFragment.startsWith("https://", ignoreCase = true)
-        val isHttp = withoutFragment.startsWith("http://", ignoreCase = true)
-        if (!isHttps && !isHttp) return null
+        val parsed = runCatching { Url(withoutFragment) }.getOrNull() ?: return null
+        if (parsed.user != null || parsed.password != null || parsed.port !in 1..65535) return null
 
-        val schemeLen = if (isHttps) "https://".length else "http://".length
-        val remainder = withoutFragment.substring(schemeLen)
-        val hostPort = remainder.substringBefore('/').substringBefore('?')
-        val host = hostPort.substringBefore(':').lowercase()
-        if (!isValidHost(host = host, allowCleartextLocal = isHttp)) return null
+        // Use Ktor's parsed host instead of splitting the authority ourselves.
+        // This rejects user-info tricks such as https://trusted.example@evil.example.
+        val host = parsed.host.lowercase()
+        if (!hostPattern.matches(host) || host == "sts-hlth.io.mi.com" || host == "account.xiaomi.com") return null
 
         val extractedSecret = extractFragmentSecret(fragment)
+        if (!validSecret(extractedSecret)) return null
         return ValidatedEndpoint(
             cleanUrl = withoutFragment,
-            hostLabel = host,
+            hostLabel = if (parsed.port == 443) host else "$host:${parsed.port}",
             extractedSecret = extractedSecret,
         )
     }
 
-    private fun isValidHost(host: String, allowCleartextLocal: Boolean): Boolean {
-        if (host.isBlank()) return false
-        val isLocalDevHost = host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2"
-        if (allowCleartextLocal) {
-            return isLocalDevHost
-        }
-        return isLocalDevHost || ('.' in host && !host.startsWith('.') && !host.endsWith('.'))
-    }
+    private fun validSecret(value: String?): Boolean = value == null || value.all { it.code in 33..126 }
 
     private fun extractFragmentSecret(fragment: String?): String? {
         if (fragment.isNullOrBlank()) return null

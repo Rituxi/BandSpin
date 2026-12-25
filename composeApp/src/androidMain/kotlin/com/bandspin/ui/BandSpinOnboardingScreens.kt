@@ -25,6 +25,13 @@ import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 
+internal enum class ActiveScreen(val order: Int) {
+    Login(0),
+    Verify(1),
+    Token(2),
+    Home(3),
+}
+
 data class LoginScreenState(
     val account: String,
     val password: String,
@@ -67,6 +74,7 @@ data class TokenScreenState(
     val hasClipboardCandidate: Boolean,
     val isSubmitting: Boolean,
     val showBackButton: Boolean,
+    val destinationHost: String? = null,
 )
 
 data class TokenScreenActions(
@@ -427,7 +435,8 @@ fun BandSpinTokenScreen(
         )
 
         Text(
-            text = "支持短连接口令，也兼容标准 HTTPS 同步地址。",
+            text = state.destinationHost?.let { "开启后将向 $it 发送健康数据。" }
+                ?: "支持短连接口令，也兼容标准 HTTPS 同步地址。",
             style = BandSpinTypography.Footnote,
             color = BandSpinColors.LabelSecondary,
             modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 12.dp),

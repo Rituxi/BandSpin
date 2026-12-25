@@ -153,6 +153,7 @@ fun commonAppModule(): Module = module {
             healthPermissions = get<HealthPermissionRequester>(),
             runners = get(),
             notifications = get<NotificationPolicy>(),
+            completionListener = getOrNull(),
         )
     }
 

@@ -64,6 +64,7 @@ class HealthDestinationWriter(
     private val store: LocalHealthRecordStore,
     private val healthWriter: HealthSampleWriter,
     private val deleter: HealthRecordDeleter,
+    private val canWrite: suspend () -> Boolean = { true },
 ) {
     /**
      * Writes every pending record of [familyMetrics] (store metric names,
@@ -82,6 +83,9 @@ class HealthDestinationWriter(
         // Logout fence (issue #71): a run whose session ended must not
         // mutate the store or Health at all, not even requeueing.
         if (!sessionFence()) return DestinationWriteResult(sessionChanged = true)
+        // An optional destination can be disabled while local ingestion continues.
+        // Leave records pending until the platform can actually write them.
+        if (!canWrite()) return DestinationWriteResult()
         // Records marked UNSUPPORTED by an earlier pass write now if
         // the platform gained support for their metric. Still-
         // unsupported metrics stay out of pending reads entirely.
@@ -552,6 +556,7 @@ class HealthDestinationWriter(
         sessionFence: () -> Boolean = { true },
     ): DestinationWriteResult {
         if (!sessionFence()) return DestinationWriteResult(sessionChanged = true)
+        if (!canWrite()) return DestinationWriteResult()
         val workouts = store.recordsWithDestinationInRange(
             accountId = accountId,
             metric = CloudRecordMapper.METRIC_WORKOUTS,

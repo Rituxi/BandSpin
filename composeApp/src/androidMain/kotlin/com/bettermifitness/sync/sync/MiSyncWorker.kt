@@ -6,7 +6,6 @@ import com.bettermifitness.sync.diagnostics.LogCategory
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.bandspin.di.bandSpinModule
-import com.bandspin.relay.BandSpinRelayCoordinator
 import com.bettermifitness.sync.data.MiSessionManager
 import com.bettermifitness.sync.data.preferences.TokenStore
 import com.bettermifitness.sync.data.preferences.isManualSyncEpochCurrent
@@ -71,7 +70,6 @@ class MiSyncWorker(
                 waitForLock = userInitiated,
             )
             AppLog.info(LogCategory.BACKGROUND, "background sync finished: $outcome")
-            KoinPlatform.getKoin().getOrNull<BandSpinRelayCoordinator>()?.flushAfterSync(outcome)
             when (outcome) {
                 SyncOutcome.Success,
                 is SyncOutcome.PartialSuccess,

@@ -201,6 +201,34 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun foregroundAndWorkerNotifyOnceOnlyForTheBoundAccount() = runBlocking {
+        val session = FakeSession(true).apply { activeUserId = "111" }
+        val completions = mutableListOf<String>()
+        val sync = coordinator(
+            prefs = FakePrefs(),
+            token = "t",
+            session = session,
+            runner = FakeSyncRunner(
+                result = SyncRunResult(
+                    attempted = 1, succeeded = 1, failed = 0, totalRecords = 1,
+                    hadRetryableFailure = false, hadAuthFailure = false, errorMessages = emptyList(),
+                ),
+            ),
+            completionListener = SyncCompletionListener { completions += it },
+        )
+        assertEquals(SyncOutcome.Success, sync.run(requestHealthPermissions = false))
+        assertEquals(listOf("111"), completions)
+        assertEquals(
+            SyncOutcome.Success,
+            sync.run(requestHealthPermissions = false, recordAsBackground = true, userInitiated = false),
+        )
+        assertEquals(listOf("111", "111"), completions)
+        session.activeUserId = "222"
+        assertEquals(SyncOutcome.Skipped, sync.run(expectedUserId = "111", requestHealthPermissions = false))
+        assertEquals(listOf("111", "111"), completions)
+    }
+
+    @Test
     fun accountChangesMidRun_skipsWithoutStamping() = runBlocking {
         val prefs = FakePrefs()
         prefs.lastStatus = SyncOutcome.STATUS_SUCCESS
@@ -425,8 +453,12 @@ class SyncCoordinatorTest {
         health: FakeHealth = FakeHealth(),
         runner: HealthSyncRunner = FakeSyncRunner(),
         runners: Map<SyncMethod, SyncSourceRunner>? = null,
+        completionListener: SyncCompletionListener? = null,
     ) = SyncCoordinator(
         session = session,
+        completionListener = completionListener,
+        // Host tests exercise the sync policy without Android's localized resources.
+        outcomeMessage = { it.toStatusCode() },
         syncPreferences = prefs,
         healthAvailability = health,
         healthPermissions = health,

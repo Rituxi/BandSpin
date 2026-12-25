@@ -1,65 +1,31 @@
-<p align="center">
-  <img src="branding/banner.png" alt="Better Mi Fitness Sync" width="100%" />
-</p>
+# BandSpin
 
-<h1 align="center">Better Mi Fitness Sync</h1>
+面向 Android 的小米运动健康同步工具。登录小米账号后，可将手环、手表和体脂秤的记录同步到本机，支持手动同步、后台同步和快捷设置磁贴。
 
-**Better Mi Fitness Sync** syncs your Mi Fitness data from Xiaomi Mi Band, Mi Watch, and Redmi Watch to **Health Connect** on Android or **Apple Health** on iOS: steps, heart rate, sleep, workouts, and more.
+**[下载 BandSpin.apk](https://github.com/Rituxi/BandSpin/releases/latest/download/BandSpin.apk)** · [版本记录](https://github.com/Rituxi/BandSpin/releases) · Android 12 及以上，ARM64 / ARMv7
 
-## 📥 Download
+## 数据与隐私
 
-[![Download Android APK](https://img.shields.io/github/v/release/ilyasaftr/better-mi-fitness-sync?label=Download%20APK&logo=android&color=3DDC84)](https://github.com/ilyasaftr/better-mi-fitness-sync/releases/latest/download/BetterMiFitnessSync.apk)
-[![Download iOS IPA](https://img.shields.io/github/v/release/ilyasaftr/better-mi-fitness-sync?label=Download%20IPA&logo=apple&color=000000)](https://github.com/ilyasaftr/better-mi-fitness-sync/releases/latest/download/BetterMiFitnessSync.ipa)
-[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Add%20app-blue)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ilyasaftr/better-mi-fitness-sync)
-[![Get it on Uptodown](https://img.shields.io/badge/Uptodown-Get%20app-00a6c8)](https://better-mi-fitness-sync.en.uptodown.com/android)
-[![All releases](https://img.shields.io/github/v/release/ilyasaftr/better-mi-fitness-sync?label=All%20releases&logo=github)](https://github.com/ilyasaftr/better-mi-fitness-sync/releases/latest)
+- 数据来自小米运动健康云端。手环需要先与小米运动健康完成同步。
+- 选择“稍后配置”即可使用本机同步。无需连接口令或 Health Connect 权限。
+- 已授权 Health Connect 时，应用可将支持的记录同步到系统健康库。
+- 应用没有内置的 BandSpin 云服务。只有主动配置接收地址后，才会向该地址发送每日健康数据。清空连接口令并保存可停止后续发送。
+- 长按同步状态可复制最近一天的数据包。剪贴板内容包含个人健康信息，请谨慎分享。
 
-| | Latest build |
-|--|--|
-| **Android** | [BetterMiFitnessSync.apk](https://github.com/ilyasaftr/better-mi-fitness-sync/releases/latest/download/BetterMiFitnessSync.apk) |
-| **iOS** | [BetterMiFitnessSync.ipa](https://github.com/ilyasaftr/better-mi-fitness-sync/releases/latest/download/BetterMiFitnessSync.ipa) |
+[每日数据包规范](docs/daily-packet.md) 说明指标、时间归属、传输和存储边界。
 
-## 🤖 Install on Android
+## 版本与签名
 
-1. Download the APK above.
-2. Install it (allow **Install unknown apps** if asked).
-3. Open the app, grant **Health Connect** access, sign in with your Mi account, then sync.
+Android 应用 ID 为 `com.bandspin.sync`，可与上游客户端独立安装。早期版本的签名密钥已公开并停用，请使用本仓库 Releases 中的新签名版本。原有安装可直接尝试覆盖升级，请保留本机数据。
 
-Needs [Health Connect](https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata) (or the built-in version on newer phones).
+当前发布证书的 SHA-256 指纹
 
-## 🍎 Install on iOS
+```text
+eb42967d6f68e7d833eaa6427a40a1226578d1e09430518daf590ddb33f6e3a1
+```
 
-1. Download the IPA above.
-2. Re-sign and install on your iPhone. You need a certificate with **HealthKit** enabled, since Apple Health sync is the core feature of the app. A free Apple ID cannot use HealthKit.
-   - **Paid Apple Developer account:** enable HealthKit for the app ID in the Apple Developer portal, then sign and install the IPA with your own certificate using [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or Xcode. Signing lasts one year.
-   - **No developer account:** get a certificate from [RustSign](https://rustsign.com/), starting from £4.56 one-time for one year. Their certificates include HealthKit. Setup is on the phone, no computer needed:
-     1. Buy a plan on [rustsign.com](https://rustsign.com/) and join their Discord.
-     2. Open a ticket, paste your receipt number, and enter your UDID. Their bot delivers your certificate in the ticket.
-     3. Tap one of the signing app links in the ticket (Feather, LCSign, or Mango). The app installs signed with your certificate, and the certificate is already imported, so there is nothing to set up.
-     4. In the signing app, sign and install the Better Mi Fitness Sync IPA.
-     5. Enable Developer Mode if iOS asks (Settings > Privacy & Security > Developer Mode). This is a one-time setting.
-3. Allow **Health** access, sign in with your Mi account, then sync.
+## 开发与许可
 
-## ✨ Features
+BandSpin 基于 [Better Mi Fitness Sync](https://github.com/ilyasaftr/better-mi-fitness-sync) 独立维护，沿用 [MIT 许可](LICENSE)。小米协议、账号和本地记录库复用上游实现。BandSpin 的 [Android 界面与集成](composeApp/src/androidMain/kotlin/com/bandspin) 和 [日包处理](composeApp/src/commonMain/kotlin/com/bandspin/relay) 独立组织。本仓库当前仅发布 Android APK。
 
-- **Metrics:** steps, distance, calories, heart rate (including resting heart rate and HRV), sleep with stages, SpO₂, weight, and workouts with GPS routes when available
-- **Destinations:** Health Connect on Android, Apple Health on iOS
-- **Auto-sync:** optional scheduled sync in the background; the sync range is configurable for manual sync
-- **Languages:** 65 languages, follows your phone's language
-
-## 🔒 Privacy
-
-- Your Mi account password is stored only on your phone, in encrypted storage. Your Mi session tokens are stored only on your phone, in the app's data store, without app-level encryption. They are never sent anywhere except to Mi Fitness itself.
-- Health data normally moves from Mi Fitness to your phone's health app. The latest weight and supported composition values can also sync back to Mi Fitness. No data is sent to any other server, and there is no analytics or tracking in the app.
-
-## ❤️ Sponsors
-
-<p align="center">
-  <a href="https://rustsign.com/"><img src="branding/rustsign.png" alt="RustSign" width="80" height="80" /></a>
-  <br />
-  <a href="https://rustsign.com/"><b>RustSign</b></a>
-  <br />
-  Certificate sponsor for testing the iOS build on a real device.
-</p>
-
-This project is tested with BrowserStack.
+构建使用 JDK 21、Android SDK 37.2 和仓库内的 Gradle Wrapper。[Android 工作流](.github/workflows/bandspin-apk.yml) 在发布前执行静态检查、单元测试和安装包校验。签名在独立环境完成，仓库只保存公开的证书轮换证明。

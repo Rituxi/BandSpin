@@ -1,6 +1,7 @@
 package com.bandspin.relay
 
 import com.bandspin.relay.aggregator.DailyPacketAggregator
+import com.bandspin.relay.ledger.AccountRelay
 import com.bandspin.relay.ledger.DeliveryLedgerStore
 import com.bandspin.relay.model.DailyPacket
 import com.bandspin.relay.model.WearableSyncBatch
@@ -12,45 +13,19 @@ import com.bandspin.relay.util.currentDeviceTzOffsetMinutes
 import com.bettermifitness.sync.data.localstore.LocalHealthRecordStore
 import com.bettermifitness.sync.data.preferences.SyncPreferencesPort
 import com.bettermifitness.sync.data.preferences.SyncSessionPort
-import com.bettermifitness.sync.sync.SyncCoordinator
-import com.bettermifitness.sync.sync.SyncOutcome
+import com.bettermifitness.sync.sync.SyncCompletionListener
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * 单次增量聚合与投递摘要。
- */
-data class RelayFlushReport(
-    val aggregatedDays: Int = 0,
-    val changedDays: Int = 0,
-    val deliveredDays: Int = 0,
-    val skippedNoToken: Boolean = false,
-    val errorMessage: String? = null,
-    val latestPackets: List<DailyPacket> = emptyList(),
-)
-
-/**
- * BandSpin 穿戴数据增量中转总协调器。
- *
- * 工作流：
- * 1. 监听上游 [SyncCoordinator.completedOutcomes]（并在后台 Worker 结束前同步等待），
- *    每当小米云端数据落入本地 `health_records.db`，立即只读聚合最近窗口的 [DailyPacket]。
- * 2. 计算每一天数据包的确定性 SHA-256 指纹，对比 [DeliveryLedgerStore] 过滤出真正新增或发生变更的日期。
- * 3. 若用户尚未配置真实云端地址（如点击了「稍后配置」或使用 `sync_` 预览口令），
- *    依然完成全部本地聚合与预览快照缓存，绝不报错阻塞 UI；
- *    一旦配置了 `bs1_` 或 `https://` 端点，即刻分批（每批最多 30 天）Gzip 投递并落盘已送达指纹。
- */
+/** The foreground, tile and worker use the same completion hook, including manual WorkManager runs. */
 class BandSpinRelayCoordinator(
     private val localStore: LocalHealthRecordStore,
     private val session: SyncSessionPort,
@@ -59,184 +34,146 @@ class BandSpinRelayCoordinator(
     private val transport: RelayTransport,
     private val clockEpochSeconds: () -> Long = { Clock.System.now().epochSeconds },
     private val tzOffsetMinutesProvider: () -> Int = ::currentDeviceTzOffsetMinutes,
-) {
+) : SyncCompletionListener {
     private val flushMutex = Mutex()
-    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val busy = MutableStateFlow(false)
+    val isRelaying: StateFlow<Boolean> = busy
 
-    private val _isRelaying = MutableStateFlow(false)
-    val isRelaying: StateFlow<Boolean> = _isRelaying
-
-    private val _lastReport = MutableStateFlow<RelayFlushReport?>(null)
-    val lastReport: StateFlow<RelayFlushReport?> = _lastReport
-
-    private var observerStarted = false
-
-    /**
-     * 启动应用生命周期内的自动监听：任何前台/自动同步成功后自动触发增量聚合与投递。
-     */
-    fun startObserving(syncCoordinator: SyncCoordinator) {
-        if (observerStarted) return
-        observerStarted = true
-        observerScope.launch {
-            syncCoordinator.completedOutcomes.collect { completed ->
-                if (shouldFlushForOutcome(completed.outcome)) {
-                    runCatching {
-                        flushPendingDays()
+    override suspend fun afterSync(accountId: String) = withContext(Dispatchers.IO) {
+        flushMutex.withLock {
+            if (accountId.isBlank() || session.activeUserIdOrNull != accountId) return@withLock
+            busy.value = true
+            try {
+                val account = ledgerStore.currentData().account(accountId)
+                try {
+                    flush(accountId, account)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ledgerStore.updateIfCurrent(accountId, account.revision) {
+                        it.copy(lastRelayError = "本机数据整理失败")
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed preferences read/write must not change the source sync outcome.
+            } finally {
+                busy.value = false
             }
+            Unit
         }
     }
 
-    /**
-     * 供后台 `MiSyncWorker` 在返回 `Result.success()` 前同步等待调用，防止进程挂起中断上传。
-     */
-    suspend fun flushAfterSync(outcome: SyncOutcome, windowDaysOverride: Int = 0): RelayFlushReport? {
-        if (!shouldFlushForOutcome(outcome)) return null
-        return flushPendingDays(windowDaysOverride = windowDaysOverride)
+    /** An explicit copy is local-only and never reuses another session's packets. */
+    suspend fun latestPacketForCopy(accountId: String): DailyPacket? = withContext(Dispatchers.IO) {
+        if (session.activeUserIdOrNull != accountId) return@withContext null
+        val window = window()
+        var end = window.today
+        while (end >= window.first) {
+            val start = maxOf(window.first, end - PAGE_DAYS + 1)
+            val latest = read(accountId, window, start, end).lastOrNull()
+            if (session.activeUserIdOrNull != accountId) return@withContext null
+            if (latest != null) return@withContext latest
+            end = start - 1
+        }
+        null
     }
 
-    /**
-     * 立即对当前登录的小米账号执行一次增量按日聚合与云端投递。
-     * 始终切换至后台 I/O 调度器执行 SQLite 查询、SHA-256 摘要与 Gzip 压缩，确保前台 120Hz 液态玻璃动画零掉帧。
-     */
-    suspend fun flushPendingDays(windowDaysOverride: Int = 0): RelayFlushReport =
-        withContext(Dispatchers.IO) {
-            flushPendingDaysInternal(windowDaysOverride)
+    private suspend fun flush(accountId: String, account: AccountRelay) {
+        val window = window()
+        val endpoint = account.parsedToken as? ParsedConnectionToken.RemoteEndpoint
+        val changed = mutableListOf<Pair<DailyPacket, String>>()
+        var aggregated = 0
+        var start = window.first
+        while (start <= window.today) {
+            if (session.activeUserIdOrNull != accountId) return
+            val end = minOf(start + PAGE_DAYS - 1, window.today)
+            val packets = read(accountId, window, start, end)
+            aggregated += packets.size
+            if (endpoint != null) {
+                for (packet in packets) {
+                    val hash = packet.contentSha256()
+                    if (account.delivered[packet.date] != hash) changed += packet to hash
+                }
+            }
+            start = end + 1
         }
 
-    private suspend fun flushPendingDaysInternal(windowDaysOverride: Int): RelayFlushReport = flushMutex.withLock {
-        val accountId = session.activeUserIdOrNull
-        if (accountId.isNullOrBlank()) {
-            return@withLock RelayFlushReport(skippedNoToken = true)
+        // Failed dates survive beyond the rolling window. Rebuild one older page from SQLite
+        // per pass, without retaining a second copy of the source measurements.
+        val firstDate = LocalCalendarMath.formatEpochDay(window.first)
+        val pending = account.pendingDates.filterTo(mutableSetOf()) { it < firstDate }
+        val oldest = pending.minOrNull()?.let(LocalCalendarMath::parseIsoDateToEpochDay)
+        if (endpoint != null && oldest != null) {
+            val end = minOf(oldest + PAGE_DAYS - 1, window.first - 1)
+            val page = pending.filter { it <= LocalCalendarMath.formatEpochDay(end) }.toSet()
+            pending.removeAll(page)
+            for (packet in read(accountId, window, oldest, end)) {
+                if (packet.date in page) changed += packet to packet.contentSha256()
+            }
         }
-
-        _isRelaying.value = true
-        try {
-            val nowSec = clockEpochSeconds()
-            val tzOffsetMin = tzOffsetMinutesProvider()
-            val tzOffsetSec = tzOffsetMin * LocalCalendarMath.SECONDS_PER_MINUTE
-            val configuredRange = runCatching { syncPreferences.syncRangeDays.first() }.getOrDefault(DEFAULT_WINDOW_DAYS)
-            val lookbackDays = maxOf(windowDaysOverride, configuredRange, DEFAULT_WINDOW_DAYS)
-
-            val todayEpochDay = LocalCalendarMath.epochSecondsToEpochDay(nowSec, tzOffsetSec)
-            val fromDate = LocalCalendarMath.formatEpochDay(todayEpochDay - (lookbackDays - 1).toLong())
-            val toDate = LocalCalendarMath.formatEpochDay(todayEpochDay)
-
-            val packets = DailyPacketAggregator.aggregateFromStore(
-                store = localStore,
-                accountId = accountId,
-                fromDateInclusive = fromDate,
-                toDateInclusive = toDate,
-                fallbackTzOffsetMin = tzOffsetMin,
+        pending += changed.map { it.first.date }
+        val keepFrom = LocalCalendarMath.formatEpochDay(window.today - MAX_WINDOW_DAYS + 1)
+        if (session.activeUserIdOrNull != accountId) return
+        val current = ledgerStore.updateIfCurrent(accountId, account.revision) {
+            it.copy(
+                lastAggregatedDays = aggregated,
+                pendingDates = pending,
+                delivered = it.delivered.filterKeys { date -> date >= keepFrom },
+                lastRelayError = if (pending.isEmpty()) null else it.lastRelayError,
             )
+        }
+        if (!current || endpoint == null) return
 
-            val deliveredMap = ledgerStore.deliveredHashesForAccount(accountId)
-            val changedPairs = packets.mapNotNull { packet ->
-                val hash = packet.contentSha256()
-                if (deliveredMap[packet.date] == hash) null else (packet to hash)
-            }
-
-            ledgerStore.recordLocalAggregation(
-                aggregatedDays = packets.size,
-                pendingDays = changedPairs.size,
-                epochSec = nowSec,
-            )
-
-            val settings = ledgerStore.currentSettings()
-            val endpoint = settings.parsedToken as? ParsedConnectionToken.RemoteEndpoint
-            if (endpoint == null) {
-                val previewReport = RelayFlushReport(
-                    aggregatedDays = packets.size,
-                    changedDays = changedPairs.size,
-                    deliveredDays = 0,
-                    skippedNoToken = true,
-                    latestPackets = packets,
-                )
-                _lastReport.value = previewReport
-                return@withLock previewReport
-            }
-
-            if (changedPairs.isEmpty()) {
-                ledgerStore.clearRelayErrorIfUpToDate(epochSec = nowSec)
-                val upToDateReport = RelayFlushReport(
-                    aggregatedDays = packets.size,
-                    changedDays = 0,
-                    deliveredDays = 0,
-                    latestPackets = packets,
-                )
-                _lastReport.value = upToDateReport
-                return@withLock upToDateReport
-            }
-
-            var deliveredTotal = 0
-            var remaining = changedPairs.size
-            for (chunk in changedPairs.chunked(MAX_DAYS_PER_BATCH)) {
-                val batch = WearableSyncBatch(
-                    sentAt = clockEpochSeconds(),
-                    days = chunk.map { it.first },
-                )
-                when (val uploadResult = transport.uploadBatch(endpoint, batch)) {
+        for (chunk in changed.chunked(MAX_DAYS_PER_BATCH)) {
+            if (ledgerStore.currentData().account(accountId).revision != account.revision ||
+                syncPreferences.enabledMetrics.first() != window.metrics ||
+                session.activeUserIdOrNull != accountId
+            ) return
+            val batch = WearableSyncBatch(sentAt = clockEpochSeconds(), days = chunk.map { it.first })
+            val result = transport.uploadBatch(endpoint, batch)
+            if (session.activeUserIdOrNull != accountId) return
+            val accepted = ledgerStore.updateIfCurrent(accountId, account.revision) { state ->
+                when (result) {
                     is RelayUploadResult.Delivered -> {
-                        deliveredTotal += chunk.size
-                        remaining -= chunk.size
-                        ledgerStore.recordDeliveredBatch(
-                            accountId = accountId,
-                            deliveredDateHashes = chunk.associate { (pkt, hash) -> pkt.date to hash },
-                            cumulativeDeliveredInRun = deliveredTotal,
-                            remainingPendingDays = remaining,
-                            epochSec = clockEpochSeconds(),
+                        val hashes = chunk.associate { (packet, hash) -> packet.date to hash }
+                        state.copy(
+                            delivered = state.delivered + hashes.filterKeys { it >= keepFrom },
+                            pendingDates = state.pendingDates - hashes.keys,
+                            lastRelayError = null,
                         )
                     }
-                    is RelayUploadResult.Failed -> {
-                        ledgerStore.recordRelayFailure(
-                            errorMessage = uploadResult.message,
-                            pendingDays = remaining,
-                            epochSec = clockEpochSeconds(),
-                        )
-                        val failedReport = RelayFlushReport(
-                            aggregatedDays = packets.size,
-                            changedDays = changedPairs.size,
-                            deliveredDays = deliveredTotal,
-                            errorMessage = uploadResult.message,
-                            latestPackets = packets,
-                        )
-                        _lastReport.value = failedReport
-                        return@withLock failedReport
-                    }
+                    is RelayUploadResult.Failed -> state.copy(lastRelayError = result.message)
                 }
             }
-
-            val successReport = RelayFlushReport(
-                aggregatedDays = packets.size,
-                changedDays = changedPairs.size,
-                deliveredDays = deliveredTotal,
-                latestPackets = packets,
-            )
-            _lastReport.value = successReport
-            return@withLock successReport
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = e.message ?: "本地健康数据聚合失败"
-            ledgerStore.recordRelayFailure(
-                errorMessage = msg,
-                pendingDays = 0,
-                epochSec = clockEpochSeconds(),
-            )
-            val errReport = RelayFlushReport(errorMessage = msg)
-            _lastReport.value = errReport
-            return@withLock errReport
-        } finally {
-            _isRelaying.value = false
+            if (!accepted || result is RelayUploadResult.Failed) return
         }
     }
 
-    private fun shouldFlushForOutcome(outcome: SyncOutcome): Boolean =
-        outcome is SyncOutcome.Success || outcome is SyncOutcome.PartialSuccess
+    private data class Window(val first: Long, val today: Long, val offset: Int, val metrics: Set<String>)
 
-    companion object {
-        const val DEFAULT_WINDOW_DAYS: Int = 14
-        const val MAX_DAYS_PER_BATCH: Int = 30
+    private suspend fun window(): Window {
+        val offset = tzOffsetMinutesProvider()
+        val today = LocalCalendarMath.epochSecondsToEpochDay(clockEpochSeconds(), offset * 60)
+        val days = syncPreferences.syncRangeDays.first().coerceIn(DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
+        return Window(today - days + 1, today, offset, syncPreferences.enabledMetrics.first())
+    }
+
+    private suspend fun read(accountId: String, window: Window, start: Long, end: Long): List<DailyPacket> =
+        DailyPacketAggregator.aggregateFromStore(
+            store = localStore,
+            accountId = accountId,
+            fromDateInclusive = LocalCalendarMath.formatEpochDay(start),
+            toDateInclusive = LocalCalendarMath.formatEpochDay(end),
+            fallbackTzOffsetMin = window.offset,
+            enabledMetrics = window.metrics,
+        )
+
+    private companion object {
+        const val DEFAULT_WINDOW_DAYS = 14
+        const val MAX_WINDOW_DAYS = 30
+        const val PAGE_DAYS = 7
+        const val MAX_DAYS_PER_BATCH = 30
     }
 }
