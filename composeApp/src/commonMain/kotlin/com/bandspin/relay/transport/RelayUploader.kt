@@ -33,22 +33,18 @@ interface RelayTransport {
     ): RelayUploadResult
 }
 
-/**
- * 基于 Ktor 的标准 HTTPS + Gzip 穿戴数据投递器。
- */
+internal fun relayHttpClient() = createPlatformHttpClient().config {
+    followRedirects = false
+    install(HttpTimeout) {
+        connectTimeoutMillis = 12_000L
+        requestTimeoutMillis = 20_000L
+        socketTimeoutMillis = 20_000L
+    }
+}
+
+/** Custom receivers use the original all-or-nothing HTTP contract. */
 class KtorRelayUploader(
-    private val clientFactory: () -> HttpClient = {
-        createPlatformHttpClient().config {
-            // The endpoint is supplied by the user. Never follow a redirect to a
-            // different host, where the Authorization header could be exposed.
-            followRedirects = false
-            install(HttpTimeout) {
-                connectTimeoutMillis = CONNECT_TIMEOUT_MS
-                requestTimeoutMillis = REQUEST_TIMEOUT_MS
-                socketTimeoutMillis = REQUEST_TIMEOUT_MS
-            }
-        }
-    },
+    private val clientFactory: () -> HttpClient = ::relayHttpClient,
 ) : RelayTransport {
 
     private val sharedClient: HttpClient by lazy(clientFactory)
@@ -109,7 +105,5 @@ class KtorRelayUploader(
 
     companion object {
         const val HEADER_SCHEMA_VERSION: String = "X-BandSpin-Schema"
-        private const val CONNECT_TIMEOUT_MS: Long = 12_000L
-        private const val REQUEST_TIMEOUT_MS: Long = 20_000L
     }
 }

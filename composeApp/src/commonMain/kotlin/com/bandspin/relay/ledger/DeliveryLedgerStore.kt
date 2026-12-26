@@ -5,8 +5,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.bandspin.relay.state.StateProgress
 import com.bandspin.relay.token.ConnectionTokenCodec
 import com.bandspin.relay.token.ParsedConnectionToken
+import com.bettermifitness.sync.data.localstore.LocalEraseListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,9 +31,11 @@ data class AccountRelay(
     val lastRelayError: String? = null,
     val delivered: Map<String, String> = emptyMap(),
     val pendingDates: Set<String> = emptySet(),
+    val state: StateProgress? = null,
+    val requiresReconnect: Boolean = false,
 ) {
     val parsedToken: ParsedConnectionToken? get() = ConnectionTokenCodec.parse(rawConnectionToken)
-    val isRemoteEndpointConfigured: Boolean get() = parsedToken is ParsedConnectionToken.RemoteEndpoint
+    val isRemoteEndpointConfigured: Boolean get() = state != null || parsedToken is ParsedConnectionToken.RemoteEndpoint
 }
 
 data class RelaySettingsSnapshot(
@@ -89,7 +93,7 @@ class DataStoreRelayLedgerBackend(private val dataStore: DataStore<Preferences>)
 class DeliveryLedgerStore(
     private val backend: RelayLedgerBackend,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-) {
+) : LocalEraseListener {
     val snapshot: StateFlow<PersistedRelayData?> = backend.stateFlow.stateIn(scope, SharingStarted.Eagerly, null)
 
     suspend fun currentData(): PersistedRelayData = backend.stateFlow.first()
@@ -99,7 +103,7 @@ class DeliveryLedgerStore(
         require(accountId.isNotBlank() && (token.isEmpty() || ConnectionTokenCodec.isValid(token)))
         backend.updateData { data ->
             val current = data.account(accountId)
-            val next = if (current.rawConnectionToken == token) {
+            val next = if (current.rawConnectionToken == token && current.state == null && !current.requiresReconnect) {
                 current.copy(tokenOnboardingCompleted = true)
             } else {
                 AccountRelay(
@@ -109,6 +113,24 @@ class DeliveryLedgerStore(
                     lastAggregatedDays = current.lastAggregatedDays,
                 )
             }
+            data.copy(accounts = data.accounts + (accountId to next))
+        }
+    }
+
+    // Local erasure must not become a batch of cloud withdrawals. Keep the sequence watermark.
+    override suspend fun beforeLocalErase(accountId: String) {
+        backend.updateData { data ->
+            val current = data.accounts[accountId] ?: return@updateData data
+            val next = current.copy(
+                revision = current.revision + 1,
+                lastAggregatedDays = 0,
+                delivered = emptyMap(),
+                pendingDates = emptySet(),
+                state = current.state?.copy(
+                    attempt = emptyMap(), sentMetrics = emptyMap(), events = emptyMap(), rejected = emptyMap(),
+                    splitDates = emptySet(), batchLimit = StateProgress.MAX_DAYS, history = null,
+                ),
+            )
             data.copy(accounts = data.accounts + (accountId to next))
         }
     }

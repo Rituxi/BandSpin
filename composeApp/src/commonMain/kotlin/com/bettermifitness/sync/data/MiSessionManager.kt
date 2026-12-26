@@ -61,6 +61,9 @@ class MiSessionManager(
     override val activeUserIdOrNull: String?
         get() = sessionLock.withLock { activeUserId }
 
+    override val activeSessionGeneration: Long
+        get() = sessionLock.withLock { sessionGeneration }
+
     /** API client bound to [userId], or null if that account is not active. */
     fun apiFor(userId: String): MiDirectApi? = sessionLock.withLock {
         if (activeUserId == userId) directApi else null

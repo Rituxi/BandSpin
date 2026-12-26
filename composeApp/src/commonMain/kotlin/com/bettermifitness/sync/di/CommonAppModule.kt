@@ -105,7 +105,7 @@ fun commonAppModule(): Module = module {
     // Local-first record store. Cloud sync ingests into it and Health
     // is written from it by the destination writer (PR B).
     single { HealthRecordDatabase(get()) }
-    single { LocalHealthRecordStore(get(), get()) }
+    single { LocalHealthRecordStore(get(), get(), getOrNull()) }
 
     // Stateless local-store pipeline stages, shared as singles.
     single { CloudIngestor(get()) }

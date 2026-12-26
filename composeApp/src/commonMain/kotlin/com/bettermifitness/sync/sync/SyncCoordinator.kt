@@ -20,8 +20,10 @@ import kotlinx.coroutines.sync.Mutex
 
 /** Optional post-ingest work completes before a worker can leave the process. */
 fun interface SyncCompletionListener {
-    suspend fun afterSync(accountId: String)
+    suspend fun afterSync(accountId: String, userInitiated: Boolean)
 }
+
+internal fun SyncRunResult.canPublishDays(): Boolean = !sessionChanged && (isFullSuccess || isEmpty)
 
 /**
  * Shared sync policy for UI, background tasks, and Shortcuts.
@@ -136,7 +138,16 @@ class SyncCoordinator(
                     internal = internal,
                     autoSync = requireAutoSync && !userInitiated,
                 )
-                internal.completionAccountId?.let { completionListener?.afterSync(it) }
+                // Recording the outcome and notifying observers can suspend. Check the
+                // original session and switches at the handoff to the relay.
+                internal.completion?.let { bound ->
+                    if (syncPreferences.enabledMetrics.first() == bound.metrics &&
+                        session.activeUserIdOrNull == bound.accountId &&
+                        session.activeSessionGeneration == bound.generation
+                    ) {
+                        completionListener?.afterSync(bound.accountId, userInitiated)
+                    }
+                }
             }
             return outcome
         } finally {
@@ -261,6 +272,7 @@ class SyncCoordinator(
         // below. The repository also reports a generation-level
         // change (same-account re-login) via the result.
         val boundAccountId = expectedUserId ?: session.activeUserIdOrNull
+        val boundGeneration = session.activeSessionGeneration
 
         // Roll the passport session forward if it has gone stale, before the auto-sync
         // gate: even a run that ends up Skipped (background tick racing a disabled toggle)
@@ -357,17 +369,11 @@ class SyncCoordinator(
                 authFailure = result.hadAuthFailure,
                 definitiveAuthFailure = result.hadDefinitiveAuthFailure,
                 boundAccountId = boundAccountId,
-                // An empty result still means the local sync runner completed.
-                // Relay again so pending dates and a newly configured endpoint
-                // can drain from the existing local store. Session fences and
-                // actual success paths are handled by the same bound account.
-                completionAccountId = boundAccountId.takeIf {
-                    !result.sessionChanged &&
-                        session.activeUserIdOrNull == boundAccountId &&
-                        (outcome is SyncOutcome.Success ||
-                            outcome is SyncOutcome.PartialSuccess ||
-                            outcome is SyncOutcome.Skipped)
-                },
+                // An empty pass can drain pending dates. A partial read must never
+                // replace complete cloud days with incomplete local measurements.
+                completion = if (!windowBound && completionListener != null && boundAccountId != null && result.canPublishDays()) {
+                    PendingCompletion(boundAccountId, boundGeneration, enabled)
+                } else null,
             )
         } catch (e: CancellationException) {
             throw e
@@ -549,5 +555,7 @@ private data class InternalRun(
     val authFailure: Boolean = false,
     val definitiveAuthFailure: Boolean = false,
     val boundAccountId: String? = null,
-    val completionAccountId: String? = null,
+    val completion: PendingCompletion? = null,
 )
+
+private data class PendingCompletion(val accountId: String, val generation: Long, val metrics: Set<String>)

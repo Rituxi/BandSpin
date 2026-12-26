@@ -8,6 +8,10 @@ import com.bettermifitness.sync.sync.SyncMethod
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+fun interface LocalEraseListener {
+    suspend fun beforeLocalErase(accountId: String)
+}
+
 /**
  * Local-first record store: the single source of truth fed by the one
  * configured sync method (Mi Cloud or direct Bluetooth, never both).
@@ -26,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 class LocalHealthRecordStore(
     private val database: HealthRecordDatabase,
     internal val driver: SqlDriver,
+    internal val eraseListener: LocalEraseListener? = null,
 ) {
     internal val queries = database.healthRecordQueries
     internal val mutex = Mutex()

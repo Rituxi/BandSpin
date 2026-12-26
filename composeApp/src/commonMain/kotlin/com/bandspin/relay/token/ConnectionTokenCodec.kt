@@ -7,19 +7,32 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/**
- * 自包含连接口令（Connection Token）与同步地址编解码器。
- *
- * 核心安全与品牌中立约束：
- * - **零硬编码域名**：APK 源码与安装包内不包含任何私有云端域名或固定服务器地址；
- *   所有投递目标 URL 与鉴权密钥均由用户粘贴的连接口令自包含携带。
- * - 支持三种合法格式：
- *   1. `bs1_<Base64Url>`：正式自包含短口令，解码后包含目标 HTTPS 投递地址与可选 Bearer 密钥；
- *   2. `https://...`：
- *      标准同步地址，支持通过 URL Fragment `#k=<secret>` 或 `#token=<secret>` 携带密钥（发送请求前自动剥离至请求头）；
- *   3. `sync_<6位以上字母数字>`：仅用于离线预览。
- */
+/** State 配对、用户指定的接收端和本机预览使用互不通用的口令。 */
 object ConnectionTokenCodec {
+
+    const val STATE_HOST = "state.luro.928889.xyz"
+    const val STATE_EXCHANGE = "https://$STATE_HOST/v1/pairing/exchange"
+    const val STATE_RELAY = "https://$STATE_HOST/v1/relay"
+    private val pairingCode = Regex("stp_[A-Za-z0-9_-]{32}")
+    private val writerKey = Regex("stw_[A-Za-z0-9_-]{43}")
+
+    fun isPairingCode(input: String) = pairingCode.matches(input.trim())
+
+    fun isValidInput(input: String) = isPairingCode(input) || isValid(input)
+
+    fun destinationHost(input: String): String? =
+        if (isPairingCode(input)) STATE_HOST else (parse(input) as? ParsedConnectionToken.RemoteEndpoint)?.maskedLabel
+
+    // Only the authenticated exchange can supply a State writer. Never accept it as a custom URL.
+    internal fun stateWriter(connectionToken: String): String? {
+        if (!connectionToken.startsWith(BS1_PREFIX) || connectionToken.length > 4096) return null
+        val payload = runCatching {
+            val data = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+                .decode(connectionToken.removePrefix(BS1_PREFIX)).decodeToString()
+            tokenJson.decodeFromString(Bs1Payload.serializer(), data)
+        }.getOrNull() ?: return null
+        return payload.key?.takeIf { payload.url == STATE_RELAY && writerKey.matches(it) }
+    }
 
     const val BS1_PREFIX: String = "bs1_"
     const val PREVIEW_PREFIX: String = "sync_"
@@ -93,8 +106,9 @@ object ConnectionTokenCodec {
         val candidate = clipboardText?.trim()?.takeIf { it.length in 8..2048 && '\n' !in it }
             ?: return false
         // Ordinary URLs on the clipboard must never become one-tap upload targets.
-        return (candidate.startsWith(BS1_PREFIX, ignoreCase = true) || previewTokenRegex.matches(candidate)) &&
-            isValid(candidate)
+        return isPairingCode(candidate) ||
+            ((candidate.startsWith(BS1_PREFIX, ignoreCase = true) || previewTokenRegex.matches(candidate)) &&
+                isValid(candidate))
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -166,6 +180,11 @@ object ConnectionTokenCodec {
         // Use Ktor's parsed host instead of splitting the authority ourselves.
         // This rejects user-info tricks such as https://trusted.example@evil.example.
         val host = parsed.host.lowercase()
+        // Keep legacy custom bearer values that merely start with these prefixes.
+        // Reject only actual State credentials so an existing receiver secret such
+        // as `stw_custom` keeps working while pairing and writer tokens cannot be
+        // routed through the generic HTTPS path.
+        if (host == STATE_HOST || pairingCode.containsMatchIn(rawUrl) || writerKey.containsMatchIn(rawUrl)) return null
         if (!hostPattern.matches(host) || host == "sts-hlth.io.mi.com" || host == "account.xiaomi.com") return null
 
         val extractedSecret = extractFragmentSecret(fragment)
@@ -177,7 +196,8 @@ object ConnectionTokenCodec {
         )
     }
 
-    private fun validSecret(value: String?): Boolean = value == null || value.all { it.code in 33..126 }
+    private fun validSecret(value: String?): Boolean = value == null ||
+        (!pairingCode.matches(value) && !writerKey.matches(value) && value.all { it.code in 33..126 })
 
     private fun extractFragmentSecret(fragment: String?): String? {
         if (fragment.isNullOrBlank()) return null

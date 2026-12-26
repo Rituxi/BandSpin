@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.bandspin.relay.ledger.AccountRelay
+import com.bandspin.relay.state.StateHistory
 import com.bandspin.relay.token.ConnectionTokenCodec
 import com.bandspin.relay.token.ParsedConnectionToken
 import com.bettermifitness.sync.ui.login.LoginViewModel
@@ -320,6 +322,12 @@ fun EditConnectionTokenSheet(
     onDismiss: () -> Unit,
     onSaveToken: (String) -> Unit,
     onShowToast: (String) -> Unit,
+    account: AccountRelay? = null,
+    saving: Boolean = false,
+    error: String? = null,
+    onEdit: () -> Unit = {},
+    history: StateHistory? = null,
+    onSendHistory: (StateHistory) -> Unit = {},
 ) {
     val sheetState = rememberGlasmioSheetState(
         skipPartiallyExpanded = false,
@@ -330,8 +338,10 @@ fun EditConnectionTokenSheet(
         if (visible) draft = initialToken
     }
     val parsed = ConnectionTokenCodec.parse(draft)
+    val pairing = ConnectionTokenCodec.isPairingCode(draft)
+    val state = account?.state
     val clearing = initialToken.isNotBlank() && draft.isBlank()
-    val canSave = parsed != null || clearing
+    val canSave = !saving && (parsed != null || clearing || pairing)
 
     GlasmioBottomSheet(
         visible = visible,
@@ -359,7 +369,11 @@ fun EditConnectionTokenSheet(
             Spacer(Modifier.height(20.dp))
 
             Text(
-                text = "同步口令",
+                text = when {
+                    account?.requiresReconnect == true -> "请重新连接"
+                    state != null -> "State 已连接"
+                    else -> "同步口令"
+                },
                 style = BandSpinTypography.Footnote,
                 color = BandSpinColors.LabelSecondary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
@@ -368,15 +382,20 @@ fun EditConnectionTokenSheet(
 
             TokenPillField(
                 value = draft,
-                onValueChange = { draft = it },
-                placeholder = "粘贴连接口令或同步地址",
-                showValidCheck = parsed != null,
+                onValueChange = {
+                    draft = it
+                    onEdit()
+                },
+                placeholder = if (state != null) "粘贴新连接码以换绑" else "粘贴连接码或同步地址",
+                showValidCheck = parsed != null || pairing,
                 showPastePill = true,
+                enabled = !saving,
                 pureWhiteSurface = true,
                 onPasteClick = {
                     val clip = onReadClipboard()?.trim()
                     if (!clip.isNullOrEmpty()) {
                         draft = clip
+                        onEdit()
                         onShowToast("已从剪贴板粘贴")
                     } else {
                         onShowToast("剪贴板暂无内容")
@@ -389,17 +408,62 @@ fun EditConnectionTokenSheet(
 
             Text(
                 text = when {
+                    saving -> "正在保存，请稍候…"
+                    error != null -> error
+                    pairing -> "连接后，按小程序「状态」的授权范围上传健康数据。"
                     clearing -> "保存后停止投递，保留本机数据。"
                     parsed is ParsedConnectionToken.RemoteEndpoint ->
                         "下次同步将向 ${parsed.maskedLabel} 发送健康数据。清空并保存可停止投递。"
-                    else -> "支持短连接口令或标准 HTTPS 同步地址。保存后下次同步立即生效。"
+                    parsed is ParsedConnectionToken.LocalPreview -> "预览口令仅用于本机，不会上传。"
+                    draft.isNotBlank() -> "请检查连接码或 HTTPS 地址是否完整。"
+                    account?.requiresReconnect == true -> account.lastRelayError ?: "请在小程序重新生成连接码。"
+                    state != null -> stateDescription(account)
+                    else -> "请在小程序「状态」生成一次性连接码，10 分钟内有效。也支持自定义 HTTPS 地址。"
                 },
                 style = BandSpinTypography.Footnote,
-                color = BandSpinColors.LabelSecondary,
+                color = if (error == null) BandSpinColors.LabelSecondary else BandSpinColors.Red,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
             )
+            if (state != null && draft.isBlank()) {
+                if (!account.requiresReconnect && history != null) {
+                    Text(
+                        text = "补传本机历史（${history.firstDate} 至 ${history.lastDate}）",
+                        style = BandSpinTypography.Footnote,
+                        color = BandSpinColors.Blue,
+                        modifier = Modifier.padding(top = 8.dp)
+                            .clickable(enabled = !saving, role = Role.Button) { onSendHistory(history) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+                Text(
+                    text = "断开本机连接",
+                    style = BandSpinTypography.Callout,
+                    color = BandSpinColors.Red,
+                    modifier = Modifier.padding(top = 12.dp)
+                        .clickable(enabled = !saving, role = Role.Button) { onSaveToken("") }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            }
         }
     }
+}
+
+private fun stateDescription(account: AccountRelay): String {
+    val checkpoint = requireNotNull(account.state).checkpoint
+    val names = mapOf(
+        "sleep" to "睡眠", "heart" to "心率", "oxygen" to "血氧", "activity" to "活动",
+        "workouts" to "运动", "temperature" to "体温", "body" to "体成分", "bloodPressure" to "穿戴血压",
+    )
+    val scope = checkpoint.metrics.mapNotNull(names::get).joinToString("、")
+    val note = when {
+        account.lastRelayError != null -> account.lastRelayError
+        account.state.history?.active == true -> "历史数据正分批补传"
+        account.pendingDates.isNotEmpty() -> "有 ${account.pendingDates.size} 天数据待上传"
+        checkpoint.minDate != null -> "从 ${checkpoint.minDate} 起同步"
+        account.lastAggregatedDays > 0 -> "近期有 ${account.lastAggregatedDays} 天可同步"
+        else -> "仅上传本机已开启的指标"
+    }
+    return "$scope。$note。断开仅停止本机上传，云端历史保留。"
 }
 
 /** 浏览器登录兜底弹窗。 */

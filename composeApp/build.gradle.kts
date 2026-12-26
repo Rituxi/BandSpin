@@ -141,6 +141,7 @@ kotlin {
 
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
+            implementation(libs.ktor.client.mock)
             implementation(libs.sqldelight.sqlite.driver)
         }
     }

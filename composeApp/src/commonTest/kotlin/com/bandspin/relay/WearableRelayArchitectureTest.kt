@@ -83,6 +83,13 @@ class WearableRelayArchitectureTest {
         val directRemote = assertIs<ParsedConnectionToken.RemoteEndpoint>(directWithFragment)
         assertEquals("https://worker.custom-domain.dev/ingest", directRemote.endpointUrl)
         assertEquals("frag_secret_123", directRemote.bearerToken)
+        val legacyPrefixSecret = ConnectionTokenCodec.parse(
+            "https://worker.custom-domain.dev/ingest#k=stw_custom_receiver_key",
+        )
+        assertEquals(
+            "stw_custom_receiver_key",
+            assertIs<ParsedConnectionToken.RemoteEndpoint>(legacyPrefixSecret).bearerToken,
+        )
 
         val preview = ConnectionTokenCodec.parse("sync_k9x2p4v7r1n8m4q")
         assertIs<ParsedConnectionToken.LocalPreview>(preview)

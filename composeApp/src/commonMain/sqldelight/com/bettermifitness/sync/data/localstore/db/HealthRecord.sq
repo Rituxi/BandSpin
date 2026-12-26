@@ -148,6 +148,18 @@ WHERE health_record.accountId = ?
   AND (record_destination.state IS NULL
        OR record_destination.state NOT IN ('RETIRE_PENDING', 'RETIRED'));
 
+-- One indexed seek per enabled metric when the user opens the history option.
+getFirstVisibleRecord:
+SELECT h.timestampSeconds, h.timezoneQuarterHours
+FROM health_record AS h
+LEFT JOIN record_destination AS d
+  ON d.accountId = h.accountId AND d.recordFingerprint = h.fingerprint
+WHERE h.accountId = :accountId AND h.metric = :metric
+  AND h.timestampSeconds >= :fromSeconds
+  AND (d.state IS NULL OR d.state NOT IN ('RETIRE_PENDING', 'RETIRED'))
+ORDER BY h.timestampSeconds
+LIMIT 1;
+
 -- Newest data point in the store; the switch boundary when the user
 -- changes sync method (the new method ingests only after this).
 getLatestRecordTimestamp:

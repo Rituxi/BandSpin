@@ -50,6 +50,7 @@ data class WearableSyncBatch(
     val sentAt: Long,
     @EncodeDefault val source: String = WearableSyncSchema.SOURCE_ANDROID,
     val days: List<DailyPacket>,
+    val withdrawnDates: List<String> = emptyList(),
 )
 
 /**

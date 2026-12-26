@@ -30,7 +30,11 @@ class TokenStore(
     val syncRangeDays: Flow<Int> get() = sync.syncRangeDays
 
     suspend fun saveCredentials(c: MiCredentials) =
-        credentials.saveCredentials(c) { with(sync) { removeSyncHistory() } }
+        credentials.saveCredentials(c) { resetHistory ->
+            with(sync) {
+                if (resetHistory) removeSyncHistory() else clearExpiredLoginStatus()
+            }
+        }
 
     suspend fun loadCredentials(): MiCredentials? = credentials.loadCredentials()
 

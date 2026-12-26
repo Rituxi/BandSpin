@@ -48,6 +48,7 @@ import com.bandspin.relay.ledger.PersistedRelayData
 import com.bandspin.relay.ledger.RelaySettingsSnapshot
 import com.bandspin.relay.model.DailyPacket
 import com.bandspin.relay.model.WearableSyncSchema
+import com.bandspin.relay.state.StateHistory
 import com.bandspin.relay.token.ConnectionTokenCodec
 import com.bandspin.relay.token.ParsedConnectionToken
 import com.bettermifitness.sync.App
@@ -95,7 +96,7 @@ private data class LiveScaffoldCallbacks(
     val onEnterPreviewMode: () -> Unit,
     val onToggleAutoSync: (Boolean) -> Unit,
     val onTriggerSync: () -> Unit,
-    val saveToken: suspend (String) -> Boolean,
+    val saveToken: suspend (String) -> String?,
     val onPerformLogout: () -> Unit,
     val onCopyLatestPacketSample: () -> Unit,
 )
@@ -219,7 +220,7 @@ private fun BandSpinLiveFlow(
     val prefsSnap by syncPreferences.snapshot.collectAsState()
     val isSyncing by syncCoordinator.isRunning.collectAsState()
     val isRelaying by relayCoordinator.isRelaying.collectAsState()
-    val lastSyncStatus by syncPreferences.lastSyncStatus.collectAsState(initial = null)
+    val lastSyncStatus by syncPreferences.latestSyncStatus.collectAsState(initial = null)
 
     var authStage by remember {
         mutableStateOf(
@@ -267,7 +268,7 @@ private fun BandSpinLiveFlow(
         syncCoordinator.completedOutcomes.collect { completed ->
             if (!completed.recordAsBackground) {
                 when (completed.outcome) {
-                    is SyncOutcome.Success -> onShowToast("已同步最新手环数据")
+                    is SyncOutcome.Success -> onShowToast("手环数据已同步到本机")
                     is SyncOutcome.PartialSuccess -> onShowToast("已完成部分数据同步")
                     is SyncOutcome.NotLoggedIn -> onShowToast("小米登录已过期，请重新验证")
                     is SyncOutcome.Failed -> onShowToast("同步遇到网络波动，请稍后重试")
@@ -348,22 +349,21 @@ private fun BandSpinLiveFlow(
         },
         saveToken = { token ->
             if (accountId == null || sessionManager.activeUserIdOrNull != accountId) {
-                onShowToast("请重新登录小米账号")
-                false
+                "请重新登录小米账号"
             } else {
                 try {
-                    ledgerStore.saveConnectionToken(accountId, token)
-                    sessionManager.activeUserIdOrNull == accountId
+                    val error = relayCoordinator.configure(accountId, token)
+                    if (sessionManager.activeUserIdOrNull == accountId) error else "账号已切换"
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    onShowToast("配置保存失败，请重试")
-                    false
+                    "配置保存失败，请重试"
                 }
             }
         },
         onPerformLogout = {
             scope.launch {
+                relayCoordinator.cancelActive()
                 val cleared = try {
                     tokenStore.clear()
                 } catch (e: CancellationException) {
@@ -440,13 +440,13 @@ private fun BandSpinLiveScaffold(
     var tokenDraft by remember(relaySettings.accountId, relaySettings.account.rawConnectionToken) {
         mutableStateOf(relaySettings.account.rawConnectionToken)
     }
-    var tokenSubmitting by remember { mutableStateOf(false) }
+    var tokenSubmitting by remember(relaySettings.accountId) { mutableStateOf(false) }
 
     var showOtpHelpSheet by remember { mutableStateOf(false) }
     var manualBrowserSheet by remember { mutableStateOf(false) }
     var showLogoutAlert by remember { mutableStateOf(false) }
     var showTileAlert by remember { mutableStateOf(false) }
-    var showEditTokenSheet by remember { mutableStateOf(false) }
+    var showEditTokenSheet by remember(relaySettings.accountId) { mutableStateOf(false) }
 
     val browserSheetVisible = manualBrowserSheet || loginState.step == LoginStep.BrowserFallback
 
@@ -529,13 +529,13 @@ private fun BandSpinLiveScaffold(
                     )
                     ActiveScreen.Token -> {
                         val clipCandidate = ConnectionTokenCodec.looksLikeClipboardCandidate(ctx.clipboardText)
-                        val destination = ConnectionTokenCodec.parse(tokenDraft.ifBlank { ctx.clipboardText.orEmpty() })
+                        val destination = ConnectionTokenCodec.destinationHost(tokenDraft.ifBlank { ctx.clipboardText.orEmpty() })
                         BandSpinTokenScreen(
                             state = TokenScreenState(
                                 tokenInput = tokenDraft,
-                                isTokenValid = ConnectionTokenCodec.isValid(tokenDraft),
+                                isTokenValid = ConnectionTokenCodec.isValidInput(tokenDraft),
                                 hasClipboardCandidate = clipCandidate,
-                                destinationHost = (destination as? ParsedConnectionToken.RemoteEndpoint)?.maskedLabel,
+                                destinationHost = destination,
                                 isSubmitting = tokenSubmitting,
                                 showBackButton = false,
                             ),
@@ -555,14 +555,17 @@ private fun BandSpinLiveScaffold(
                                         effective = ctx.clipboardText?.trim().orEmpty()
                                         tokenDraft = effective
                                     }
-                                    if (ConnectionTokenCodec.isValid(effective)) {
+                                    if (ConnectionTokenCodec.isValidInput(effective) && !tokenSubmitting) {
                                         tokenSubmitting = true
                                         scope.launch {
-                                            val saved = callbacks.saveToken(effective)
+                                            val error = callbacks.saveToken(effective)
                                             tokenSubmitting = false
-                                            if (saved) {
+                                            if (error == null) {
+                                                tokenDraft = ""
                                                 callbacks.onToggleAutoSync(true)
                                                 callbacks.onTriggerSync()
+                                            } else {
+                                                callbacks.onShowToast(error)
                                             }
                                         }
                                     } else {
@@ -571,7 +574,11 @@ private fun BandSpinLiveScaffold(
                                 },
                                 onSkipForLater = {
                                     scope.launch {
-                                        if (!callbacks.saveToken("")) return@launch
+                                        val error = callbacks.saveToken("")
+                                        if (error != null) {
+                                            callbacks.onShowToast(error)
+                                            return@launch
+                                        }
                                         callbacks.onToggleAutoSync(true)
                                         callbacks.onShowToast("可随时在主页点击「连接口令」补充配置")
                                         callbacks.onTriggerSync()
@@ -689,16 +696,69 @@ private fun LiveModalOverlays(
         onSwitchChannel = loginViewModel::switchOtpChannel,
         onUseBrowserLogin = loginViewModel::goToBrowserFallback,
     )
+    var saving by remember(relaySettings.accountId) { mutableStateOf(false) }
+    var saveError by remember(relaySettings.accountId, vis.showEditTokenSheet) { mutableStateOf<String?>(null) }
+    val relay = koinInject<BandSpinRelayCoordinator>()
+    val id = relaySettings.accountId
+    val revision = relaySettings.account.revision
+    var history by remember(id, revision, vis.showEditTokenSheet) { mutableStateOf<StateHistory?>(null) }
+    LaunchedEffect(id, revision, vis.showEditTokenSheet, relaySettings.account.state?.history) {
+        if (vis.showEditTokenSheet && id != null && relaySettings.account.state != null) {
+            try {
+                history = relay.historyOffer(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                saveError = "暂时无法读取本机历史"
+            }
+        }
+    }
     EditConnectionTokenSheet(
         visible = vis.showEditTokenSheet,
         initialToken = relaySettings.account.rawConnectionToken,
-        onReadClipboard = { SystemIntegrationHelper.readClipboardPlainText(context) },
-        onDismiss = dismissActions.onDismissEditToken,
-        onSaveToken = { nextToken ->
+        account = relaySettings.account,
+        saving = saving,
+        error = saveError,
+        onEdit = { saveError = null },
+        history = history,
+        onSendHistory = send@{ range ->
+            if (id == null || saving) return@send
+            saving = true
             scope.launch {
-                if (callbacks.saveToken(nextToken)) {
-                    dismissActions.onDismissEditToken()
-                    callbacks.onShowToast(if (nextToken.isEmpty()) "已停止云端投递" else "连接口令已更新")
+                try {
+                    if (relay.queueHistory(id, revision, range)) {
+                        dismissActions.onDismissEditToken()
+                        callbacks.onShowToast("已安排分批补传本机历史")
+                        callbacks.onTriggerSync()
+                    } else {
+                        saveError = "记录已变化，请重新打开连接口令"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    saveError = "补传安排失败，请重试"
+                } finally {
+                    saving = false
+                }
+            }
+        },
+        onReadClipboard = { SystemIntegrationHelper.readClipboardPlainText(context) },
+        onDismiss = { if (!saving) dismissActions.onDismissEditToken() },
+        onSaveToken = save@{ nextToken ->
+            if (saving) return@save
+            saving = true
+            scope.launch {
+                saveError = callbacks.saveToken(nextToken)
+                saving = false
+                if (saveError != null) return@launch
+                dismissActions.onDismissEditToken()
+                when {
+                    nextToken.isEmpty() -> callbacks.onShowToast("本机已停止上传")
+                    ConnectionTokenCodec.isPairingCode(nextToken) -> {
+                        callbacks.onShowToast("State 已连接")
+                        callbacks.onTriggerSync()
+                    }
+                    else -> callbacks.onShowToast("连接口令已更新")
                 }
             }
         },
@@ -740,17 +800,20 @@ private fun LiveHomePane(
         !ctx.prefsAutoSync -> BandSpinHomeVisualState.Paused
         else -> BandSpinHomeVisualState.Active
     }
-    val (tokenStatusText, tokenNeedsSetup) = when (relaySettings.account.parsedToken) {
-        is ParsedConnectionToken.RemoteEndpoint -> "已配置" to false
-        is ParsedConnectionToken.LocalPreview -> "预览口令" to false
-        null -> "未配置" to true
+    val account = relaySettings.account
+    val (tokenStatusText, tokenNeedsSetup) = when {
+        account.requiresReconnect -> "请重新连接" to true
+        account.state != null -> "State 已连接" to false
+        account.parsedToken is ParsedConnectionToken.RemoteEndpoint -> "已配置" to false
+        account.parsedToken is ParsedConnectionToken.LocalPreview -> "预览口令" to false
+        else -> "未配置" to true
     }
 
     BandSpinHomeScreen(
         state = HomeScreenState(
             visualState = homeVisual,
             autoSyncEnabled = ctx.prefsAutoSync,
-            lastSyncCaption = buildSyncCaption(homeVisual, ctx.lastSyncIso, relaySettings),
+            lastSyncCaption = buildSyncCaption(homeVisual, ctx.lastSyncIso, ctx.lastSyncStatus, relaySettings),
             tileAdded = relaySettings.tileAdded,
             tokenRowStatusText = tokenStatusText,
             tokenNeedsSetup = tokenNeedsSetup,
@@ -802,6 +865,7 @@ private fun requestAddTileWithFeedback(
 private fun buildSyncCaption(
     visualState: BandSpinHomeVisualState,
     lastSyncIso: String?,
+    lastSyncStatus: String?,
     relaySettings: RelaySettingsSnapshot,
 ): String {
     if (visualState == BandSpinHomeVisualState.Syncing) {
@@ -814,6 +878,14 @@ private fun buildSyncCaption(
     }
     val account = relaySettings.account
     return when {
+        account.requiresReconnect -> "$timeLabel · 请重新连接"
+        account.state != null && account.lastRelayError != null -> "$timeLabel · ${account.lastRelayError}"
+        account.state != null && lastSyncStatus == SyncOutcome.STATUS_PARTIAL_SUCCESS -> "$timeLabel · 本机部分同步，暂缓上传"
+        account.state != null && lastSyncStatus == SyncOutcome.STATUS_FAILED -> "$timeLabel · 本机同步失败，暂缓上传"
+        account.state?.history?.active == true -> "$timeLabel · 历史分批补传中"
+        account.state != null && account.pendingDates.isNotEmpty() -> "$timeLabel · 等待云端同步"
+        account.state != null && account.state.checkpoint.lastSequence > 0 -> "$timeLabel · 云端已同步"
+        account.state != null -> "$timeLabel · 暂无可上传数据"
         account.lastRelayError != null && !account.isRemoteEndpointConfigured ->
             "$timeLabel · 本机数据整理失败"
         !account.lastRelayError.isNullOrBlank() || account.pendingDates.isNotEmpty() ->

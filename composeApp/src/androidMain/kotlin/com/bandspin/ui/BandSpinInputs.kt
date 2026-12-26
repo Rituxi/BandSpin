@@ -470,6 +470,7 @@ fun TokenPillField(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val privateInput = value.trimStart().startsWith("stp_") || value.trimStart().startsWith("bs1_")
     val fill = when {
         pureWhiteSurface -> Color.White
         focused -> BandSpinColors.FieldBackgroundActive
@@ -496,8 +497,9 @@ fun TokenPillField(
                 BandSpinTypography.Body.copy(color = BandSpinColors.LabelPrimary)
             },
             cursorBrush = SolidColor(BandSpinColors.Blue),
+            visualTransformation = if (privateInput) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
+                keyboardType = if (privateInput) KeyboardType.Password else KeyboardType.Uri,
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(

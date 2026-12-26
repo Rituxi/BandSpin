@@ -14,6 +14,11 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.bandspin.relay.ledger.DataStoreRelayLedgerBackend
 import com.bandspin.relay.ledger.DeliveryLedgerStore
 import com.bandspin.relay.model.WearableSyncBatch
+import com.bandspin.relay.state.StateApi
+import com.bandspin.relay.state.StateCheckpoint
+import com.bandspin.relay.state.StateDelivery
+import com.bandspin.relay.state.StatePolicy
+import com.bandspin.relay.state.StateReply
 import com.bandspin.relay.token.ParsedConnectionToken
 import com.bandspin.relay.transport.RelayTransport
 import com.bandspin.relay.transport.RelayUploadResult
@@ -33,6 +38,7 @@ import com.bettermifitness.sync.data.localstore.retireRecords
 import com.bettermifitness.sync.data.localstore.unretireRecords
 import com.bettermifitness.sync.data.preferences.SyncPreferencesPort
 import com.bettermifitness.sync.data.preferences.SyncSessionPort
+import com.bettermifitness.sync.data.secrets.SecretStore
 import com.bettermifitness.sync.sync.MetricKeys
 import com.bettermifitness.sync.sync.SyncMethod
 import java.nio.file.Files
@@ -42,6 +48,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +57,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toPath
@@ -70,7 +79,42 @@ class RelayIntegrationTest {
         }
     }
 
-    private class Fixture : SyncSessionPort, SyncPreferencesPort, RelayTransport {
+    private data class Upload(val sequence: Long, val manual: Boolean, val batch: WearableSyncBatch)
+
+    private class Fixture : SyncSessionPort, SyncPreferencesPort, RelayTransport, StateApi, SecretStore {
+        val secrets = mutableMapOf<String, String>()
+        override suspend fun put(key: String, value: String) { secrets[key] = value }
+        override suspend fun get(key: String) = secrets[key]
+        override suspend fun remove(key: String) { secrets.remove(key) }
+        val uploads = mutableListOf<Upload>()
+        var statusReads = 0
+        var server = StateCheckpoint(
+            id = "st_fixture", generation = 1, metrics = setOf("activity"), lastSequence = 0, detailFrom = "2026-01-01",
+            usedToday = 0, available = 16, nextQuotaAt = Instant.fromEpochSeconds(DAY), nextAutoAt = Instant.fromEpochSeconds(DAY),
+            nextManualAt = Instant.fromEpochSeconds(DAY), policy = StatePolicy(true, 60, 300, 40, 90, 1),
+        )
+        var onExchange: suspend () -> StateReply = { StateReply.Success(server, WRITER) }
+        var onUpload: suspend (Long) -> StateReply = { success(it) }
+        fun success(sequence: Long): StateReply {
+            server = server.copy(lastSequence = sequence, lastSyncAt = Instant.fromEpochSeconds(now))
+            return StateReply.Success(server)
+        }
+
+        override suspend fun exchange(code: String): StateReply = onExchange()
+        override suspend fun status(writer: String): StateReply {
+            statusReads++
+            assertEquals(WRITER, writer)
+            return StateReply.Success(server)
+        }
+        override suspend fun upload(writer: String, sequence: Long, manual: Boolean, batch: WearableSyncBatch): StateReply {
+            assertEquals(WRITER, writer)
+            uploads += Upload(sequence, manual, batch)
+            return onUpload(sequence)
+        }
+
+        suspend fun connect() = assertNull(relay.configure("a", CODE))
+        suspend fun account() = ledger.currentData().account("a")
+        override var activeSessionGeneration = 1L
         override var activeUserIdOrNull: String? = "a"
         override suspend fun ensureActive() = activeUserIdOrNull != null
         override val autoSync = flowOf(true)
@@ -105,8 +149,13 @@ class RelayIntegrationTest {
         val ledger by lazy { DeliveryLedgerStore(DataStoreRelayLedgerBackend(prefs), scope) }
         val driver = CountingDriver(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY))
             .also { HealthRecordDatabase.Schema.create(it) }
-        val local = LocalHealthRecordStore(HealthRecordDatabase(driver), driver)
-        val relay by lazy { BandSpinRelayCoordinator(local, this, this, ledger, this, { now }, { 480 }) }
+        val local = LocalHealthRecordStore(HealthRecordDatabase(driver), driver, ledger)
+        fun coordinator() = BandSpinRelayCoordinator(
+            local, this, this, ledger, this, StateDelivery(ledger, this, this) { now }, { now }, { 480 },
+        )
+        val relay by lazy { coordinator() }
+
+        suspend fun BandSpinRelayCoordinator.afterSync(id: String) = afterSync(id, userInitiated = true)
 
         suspend fun insert(account: String, steps: Int, at: Long = DAY) {
             val records = CloudRecordMapper.steps(
@@ -353,6 +402,19 @@ class RelayIntegrationTest {
     }
 
     @Test
+    fun staleNetworkCompletionCannotAcknowledgeAChangedSyncWindow() = exercise {
+        insert("a", 334)
+        ledger.saveConnectionToken("a", ENDPOINT_A)
+        respond = {
+            syncRangeDays.value = 30
+            RelayUploadResult.Delivered(200, 0, 0)
+        }
+        relay.afterSync("a")
+        assertTrue(ledger.currentData().account("a").delivered.isEmpty())
+        assertEquals(setOf(DATE), ledger.currentData().account("a").pendingDates)
+    }
+
+    @Test
     fun outageBeyondWindowRebuildsOnlyPendingDaysFromTheDatabase() = exercise {
         insert("a", 111)
         ledger.saveConnectionToken("a", ENDPOINT_A)
@@ -371,8 +433,437 @@ class RelayIntegrationTest {
         assertEquals(2, requests.size)
     }
 
+    @Test
+    fun pairingBindsOnlyTheExchangedSecretAndSeparatesRemoteMetricsFromCopy() = exercise {
+        enabledMetrics.value = MetricKeys.ALL
+        insert("a", 123)
+        val hr = CloudRecordMapper.heartRate(listOf(HeartRateSample(DAY, 71, 32)), now, null, SyncMethod.MI_CLOUD)
+        local.upsert("a", hr)
+        connect()
+        assertEquals(listOf(WRITER), secrets.values.toList())
+        assertTrue(account().rawConnectionToken.isEmpty())
+        assertFalse(file.readBytes().decodeToString().contains(WRITER))
+        assertFalse(file.readBytes().decodeToString().contains(CODE))
+        relay.afterSync("a", userInitiated = false)
+        val first = uploads.single()
+        assertFalse(first.manual)
+        assertEquals(1L, first.sequence)
+        assertEquals(123, first.batch.days.single().summary.activity?.steps)
+        assertNull(first.batch.days.single().summary.heart)
+        assertEquals(71, relay.latestPacketForCopy("a")?.summary?.heart?.avgBpm)
+        assertEquals(1L, account().state?.checkpoint?.lastSequence)
+        coordinator().afterSync("a")
+        assertEquals(1, uploads.size)
+        assertEquals(0, statusReads)
+        activeUserIdOrNull = "b"
+        insert("b", 500)
+        relay.afterSync("b")
+        assertNull(ledger.currentData().account("b").state)
+        assertEquals(1, uploads.size)
+        activeUserIdOrNull = "a"
+        val old = account()
+        onExchange = { StateReply.Failure(401, "PAIR_EXPIRED") }
+        assertNotNull(relay.configure("a", CODE))
+        assertEquals(old, account())
+        assertNull(relay.configure("a", ""))
+        assertTrue(secrets.isEmpty())
+        assertNull(account().state)
+        insert("a", 124)
+        relay.afterSync("a")
+        assertEquals(1, uploads.size)
+    }
+
+    @Test
+    fun lostReceiptSurvivesRestartAndAChangeBackToTheOldValue() = exercise {
+        insert("a", 100)
+        connect()
+        relay.afterSync("a")
+        insert("a", 120)
+        onUpload = { sequence ->
+            success(sequence) // accepted by the server, response lost in transit
+            StateReply.Failure(0, "UNCONFIRMED")
+        }
+        relay.afterSync("a")
+        assertEquals(setOf(DATE), account().pendingDates)
+        coordinator().afterSync("a")
+        assertEquals(2, uploads.size)
+        now += 60
+        coordinator().afterSync("a")
+        assertEquals(listOf(1L, 2L, 2L), uploads.map { it.sequence })
+        assertEquals(uploads[1].batch.days, uploads[2].batch.days)
+        now += 120
+        insert("a", 100)
+        onUpload = { success(it) }
+        coordinator().afterSync("a")
+        assertEquals(3L, uploads.last().sequence)
+        assertEquals(100, uploads.last().batch.days.single().summary.activity?.steps)
+        assertTrue(account().pendingDates.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
+    @Test
+    fun onlyAnObservedWithdrawalRemovesACloudDay() = exercise {
+        insert("a", 123)
+        connect()
+        relay.afterSync("a")
+        enabledMetrics.value = setOf(MetricKeys.SLEEP)
+        relay.afterSync("a")
+        assertEquals(1, uploads.size)
+        enabledMetrics.value = setOf(MetricKeys.STEPS)
+        local.replaceRange("a", MetricKeys.STEPS, DAY, DAY + 1, emptyList())
+        relay.afterSync("a")
+        assertEquals(listOf(DATE), uploads.last().batch.withdrawnDates)
+        assertTrue(uploads.last().batch.days.isEmpty())
+        assertTrue(account().delivered.isEmpty())
+        coordinator().afterSync("a")
+        assertEquals(2, uploads.size)
+        // A retired row can only return through an authoritative replacement.
+        val restored = CloudRecordMapper.steps(
+            listOf(StepsRecord(DAY.toString(), 321, tzIn15Min = 32)), now, null, SyncMethod.MI_CLOUD,
+        )
+        local.replaceRange("a", MetricKeys.STEPS, DAY, DAY + 1, restored)
+        assertEquals(321, relay.latestPacketForCopy("a")?.summary?.activity?.steps)
+        relay.afterSync("a")
+        assertEquals(3L, uploads.last().sequence)
+        local.clearAccount("a")
+        coordinator().afterSync("a")
+        assertEquals(3, uploads.size)
+        insert("a", 222)
+        coordinator().afterSync("a")
+        assertEquals(4L, uploads.last().sequence)
+    }
+
+    @Test
+    fun cooldownQuotaAndRevocationSurviveRepeatedTapsAndRestart() = exercise {
+        server = server.copy(
+            available = 0,
+            nextQuotaAt = Instant.fromEpochSeconds(now + 60),
+            nextAutoAt = Instant.fromEpochSeconds(now + 3600),
+            nextManualAt = Instant.fromEpochSeconds(now + 300),
+        )
+        connect()
+        insert("a", 12)
+        relay.afterSync("a")
+        assertTrue(uploads.isEmpty())
+        assertEquals(setOf(DATE), account().pendingDates)
+        now += 120
+        coordinator().afterSync("a")
+        assertTrue(uploads.isEmpty())
+        now += 180
+        insert("a", 24)
+        relay.afterSync("a", userInitiated = false)
+        assertTrue(uploads.isEmpty())
+        onUpload = { StateReply.Failure(429, "QUOTA", 600) }
+        relay.afterSync("a")
+        assertTrue(uploads.single().manual)
+        assertEquals(24, uploads.single().batch.days.single().summary.activity?.steps)
+        insert("a", 42)
+        now += 599
+        coordinator().afterSync("a")
+        assertEquals(1, uploads.size)
+        now++
+        onUpload = { StateReply.Failure(403, "GATEWAY", 20) }
+        relay.afterSync("a")
+        assertEquals(2L, uploads.last().sequence)
+        assertFalse(account().requiresReconnect)
+        now += 20
+        onUpload = { StateReply.Failure(401, "REVOKED") }
+        relay.afterSync("a")
+        assertTrue(account().requiresReconnect)
+        assertTrue(secrets.isEmpty())
+        now += 3600
+        insert("a", 66)
+        coordinator().afterSync("a")
+        assertEquals(3, uploads.size)
+        assertEquals(66, relay.latestPacketForCopy("a")?.summary?.activity?.steps)
+    }
+
+    @Test
+    fun conflictRefreshesProgressAndRegeneratesOnlyPostResetDates() = exercise {
+        insert("a", 25)
+        insert("a", 12, DAY - 86_400)
+        connect()
+        onUpload = {
+            if (uploads.size == 1) {
+                server = server.copy(minDate = DATE, lastSequence = 9)
+                StateReply.Failure(409, "BEFORE_RESET")
+            } else success(it)
+        }
+        relay.afterSync("a")
+        assertEquals(1, statusReads)
+        assertEquals(2, uploads.first().batch.days.size)
+        assertEquals(listOf(1L, 10L), uploads.map { it.sequence })
+        assertEquals(DATE, uploads.last().batch.days.single().date)
+        assertTrue(account().pendingDates.isEmpty())
+        assertEquals(2, local.recordCount("a"))
+        coordinator().afterSync("a")
+        assertEquals(2, uploads.size)
+    }
+
+    @Test
+    fun lateResponseCannotAcknowledgeAnotherGenerationOrSameAccountRelogin() = exercise {
+        insert("a", 32)
+        connect()
+        onUpload = { StateReply.Success(server.copy(lastSequence = it, generation = 2)) }
+        relay.afterSync("a")
+        assertTrue(account().delivered.isEmpty())
+        now += 60
+        onUpload = {
+            activeSessionGeneration++
+            success(it)
+        }
+        relay.afterSync("a")
+        assertTrue(account().delivered.isEmpty())
+        assertEquals(setOf(DATE), account().pendingDates)
+        onExchange = {
+            activeSessionGeneration++
+            StateReply.Success(server.copy(generation = 2), "unused")
+        }
+        assertNotNull(relay.configure("a", CODE))
+        assertEquals(1L, account().state?.checkpoint?.generation)
+        assertEquals(listOf(WRITER), secrets.values.toList())
+    }
+
+    @Test
+    fun disconnectCancelsOnlyTheRelayChild() = exercise {
+        insert("a", 27)
+        connect()
+        val started = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Boolean>()
+        onUpload = {
+            started.complete(Unit)
+            CompletableDeferred<StateReply>().await()
+        }
+        val task = scope.launch {
+            relay.afterSync("a")
+            finished.complete(true)
+        }
+        started.await()
+        assertNull(relay.configure("a", ""))
+        task.join()
+        assertTrue(finished.isCompleted)
+        assertFalse(relay.isRelaying.value)
+        assertTrue(secrets.isEmpty())
+        assertNull(account().state)
+    }
+
+    @Test
+    fun olderHistoryIsOptInAndCanResumeAcrossMonthsWithoutRepostingTheRollingWindow() = exercise {
+        repeat(76) { insert("a", 100 + it, DAY - it * 86_400L) }
+        connect()
+        relay.afterSync("a")
+        assertEquals(14, uploads.single().batch.days.size)
+        val offer = assertNotNull(relay.historyOffer("a"))
+        assertTrue(relay.queueHistory("a", account().revision, offer))
+        assertFalse(relay.queueHistory("a", account().revision, offer))
+        onUpload = { StateReply.Failure(503, "UNAVAILABLE", 30) }
+        relay.afterSync("a")
+        assertEquals(30, account().pendingDates.size)
+        assertEquals(30, uploads.last().batch.days.size)
+        now += 30
+        onUpload = { success(it) }
+        repeat(4) { coordinator().afterSync("a") }
+        assertEquals(listOf(1L, 2L, 2L, 3L, 4L), uploads.map { it.sequence })
+        val all = uploads.filterIndexed { i, _ -> i != 1 }.flatMap { it.batch.days }
+        assertEquals(76, all.size)
+        assertEquals(76, all.distinctBy { it.date }.size)
+        assertTrue(uploads.all { it.batch.days.size <= 30 && it.batch.days.map { d -> d.date.take(7) }.distinct().size <= 3 })
+        assertTrue(account().pendingDates.isEmpty())
+        assertNull(relay.historyOffer("a"))
+        assertNull(relay.historyOffer("b"))
+    }
+
+    @Test
+    fun resetFloorSurvivesReconnectionAndExcludesPreResetBackfill() = exercise {
+        server = server.copy(minDate = "2026-05-11")
+        connect()
+        insert("a", 5)
+        insert("a", 3, DAY - 40 * 86_400L)
+        relay.afterSync("a")
+        assertTrue(uploads.isEmpty())
+        assertNull(relay.historyOffer("a"))
+        assertEquals(5, relay.latestPacketForCopy("a")?.summary?.activity?.steps)
+        now += 86_400
+        insert("a", 7, DAY + 86_400L)
+        coordinator().afterSync("a")
+        assertEquals("2026-05-11", uploads.single().batch.days.single().date)
+        assertNull(relay.historyOffer("a"))
+        assertEquals(3L, local.recordCount("a"))
+    }
+
+    @Test
+    fun oneRejectedDayDoesNotBlockTheOthersOrLoop() = exercise {
+        insert("a", 50)
+        insert("a", 80, DAY - 86_400)
+        connect()
+        onUpload = { seq ->
+            if (uploads.last().batch.days.any { it.summary.activity?.steps == 80 }) {
+                StateReply.Failure(422, "INVALID_DAY")
+            } else success(seq)
+        }
+        repeat(6) { coordinator().afterSync("a") }
+        assertEquals(listOf(2, 1, 1), uploads.map { it.batch.days.size })
+        assertEquals(setOf("2026-05-09"), account().pendingDates)
+        assertEquals(setOf(DATE), account().delivered.keys)
+        insert("a", 81, DAY - 86_400)
+        coordinator().afterSync("a")
+        assertEquals(4, uploads.size)
+        assertTrue(account().pendingDates.isEmpty())
+        assertNull(account().lastRelayError)
+    }
+
+    @Test
+    fun invalidYesterdayIsIsolatedEvenWhenTodayChangesBetweenQuotaSlots() = exercise {
+        insert("a", 80, DAY - 86_400)
+        connect()
+        onUpload = { seq ->
+            if (uploads.last().batch.days.any { it.date == "2026-05-09" }) {
+                StateReply.Failure(422, "INVALID_DAY")
+            } else {
+                server = server.copy(nextManualAt = Instant.fromEpochSeconds(now + 300))
+                success(seq)
+            }
+        }
+        repeat(5) {
+            insert("a", 100 + it)
+            coordinator().afterSync("a")
+            now += 300
+        }
+        assertEquals(setOf("2026-05-09"), account().state?.rejected?.keys)
+        assertEquals(setOf("2026-05-09"), account().pendingDates)
+        assertEquals(104, uploads.last().batch.days.single().summary.activity?.steps)
+        assertEquals(2, uploads.count { upload -> upload.batch.days.any { it.date == "2026-05-09" } })
+    }
+
+    @Test
+    fun disabledCloudIsRefreshedOnlyWithOutstandingData() = exercise {
+        server = server.copy(policy = server.policy.copy(enabled = false))
+        connect()
+        relay.afterSync("a")
+        assertEquals(0, statusReads)
+        insert("a", 120)
+        relay.afterSync("a")
+        assertEquals(1, statusReads)
+        repeat(3) { coordinator().afterSync("a") }
+        assertEquals(1, statusReads)
+        assertTrue(uploads.isEmpty())
+        server = server.copy(policy = server.policy.copy(enabled = true))
+        now += 3600
+        coordinator().afterSync("a")
+        assertEquals(2, statusReads)
+        assertEquals(1, uploads.size)
+        assertTrue(account().pendingDates.isEmpty())
+    }
+
+    @Test
+    fun suspendedAccountAndConflictingSequenceResumeWithCurrentData() = exercise {
+        insert("a", 50)
+        connect()
+        onUpload = { StateReply.Failure(403, "ACCOUNT_SUSPENDED") }
+        relay.afterSync("a")
+        assertFalse(account().requiresReconnect)
+        now += 3599
+        insert("a", 55)
+        relay.afterSync("a")
+        assertEquals(1, uploads.size)
+        now++
+        server = server.copy(lastSequence = 8)
+        onUpload = { if (it < 9) StateReply.Failure(409, "STALE_BATCH") else success(it) }
+        coordinator().afterSync("a")
+        assertEquals(1, statusReads)
+        assertEquals(listOf(1L, 2L, 9L), uploads.map { it.sequence })
+        assertEquals(55, uploads.last().batch.days.single().summary.activity?.steps)
+        assertTrue(account().pendingDates.isEmpty())
+    }
+
+    @Test
+    fun newMainSleepBypassesOrdinaryPacingButItsCorrectionsWait() = exercise {
+        server = server.copy(
+            metrics = setOf("sleep", "activity"),
+            nextAutoAt = Instant.fromEpochSeconds(now + 3600),
+        )
+        enabledMetrics.value = setOf(MetricKeys.STEPS, MetricKeys.SLEEP, MetricKeys.HRV)
+        insert("a", 42)
+        connect()
+        relay.afterSync("a", false)
+        assertTrue(uploads.isEmpty())
+        val sleep = SleepSession(
+            startTime = DAY - 3600, endTime = DAY + 7 * 3600, tzIn15Min = 32, avgHrvMs = 54,
+            stages = listOf(SleepStage(DAY - 3600, DAY + 7 * 3600, 2)),
+        )
+        val rows = CloudRecordMapper.sleep(listOf(sleep), now, null, SyncMethod.MI_CLOUD)
+        local.upsert("a", rows)
+        relay.afterSync("a", false)
+        assertNotNull(uploads.single().batch.days.single().summary.sleep)
+        assertNull(uploads.single().batch.days.single().summary.heart)
+        insert("a", 43)
+        coordinator().afterSync("a", false)
+        assertEquals(1, uploads.size)
+        assertEquals(setOf(DATE), account().pendingDates)
+        now += 3600
+        relay.afterSync("a", false)
+        assertEquals(2, uploads.size)
+    }
+
+    @Test
+    fun recoveryCombinesSmallSqlPagesAndKeepsRecentDataInTheFirstBatch() = exercise {
+        repeat(41) { insert("a", 200 + it, DAY - it * 86_400L) }
+        server = server.copy(nextManualAt = Instant.fromEpochSeconds(now + 300))
+        connect()
+        relay.afterSync("a")
+        val offer = assertNotNull(relay.historyOffer("a"))
+        assertTrue(relay.queueHistory("a", account().revision, offer))
+        relay.afterSync("a")
+        assertEquals(41, account().pendingDates.size)
+        assertTrue(uploads.isEmpty())
+        now += 300
+        onUpload = { StateReply.Failure(503, "UNAVAILABLE", 30) }
+        coordinator().afterSync("a")
+        val first = uploads.single().batch.days
+        assertEquals(30, first.size)
+        assertEquals(DATE, first.last().date)
+        now += 30
+        onUpload = {
+            server = server.copy(nextManualAt = Instant.fromEpochSeconds(now + 300))
+            success(it)
+        }
+        coordinator().afterSync("a")
+        assertEquals(first, uploads.last().batch.days)
+        assertEquals(11, account().pendingDates.size)
+        now += 300
+        coordinator().afterSync("a")
+        assertEquals(listOf(1L, 1L, 2L), uploads.map { it.sequence })
+        assertEquals(11, uploads.last().batch.days.size)
+        assertEquals(41, (first + uploads.last().batch.days).distinctBy { it.date }.size)
+        assertTrue(account().pendingDates.isEmpty())
+    }
+
+    @Test
+    fun aCorrectedHistoricalDayLeavesRejectionWithoutRefillingTheRest() = exercise {
+        val older = DAY - 25 * 86_400L
+        insert("a", 400, older)
+        connect()
+        assertTrue(relay.queueHistory("a", account().revision, assertNotNull(relay.historyOffer("a"))))
+        onUpload = { StateReply.Failure(422, "INVALID_DAY") }
+        relay.afterSync("a")
+        val reads = driver.reads
+        relay.afterSync("a")
+        assertEquals(reads, driver.reads)
+        assertEquals(1, uploads.size)
+        insert("a", 401, older)
+        onUpload = { success(it) }
+        relay.afterSync("a")
+        assertEquals(401, uploads.last().batch.days.single().summary.activity?.steps)
+        assertEquals(2, uploads.size)
+        assertTrue(account().pendingDates.isEmpty())
+        assertNull(account().lastRelayError)
+    }
+
     private companion object {
         const val DAY = 1_778_342_400L
+        const val DATE = "2026-05-10"
+        const val CODE = "stp_0123456789abcdef0123456789abcdef"
+        const val WRITER = "stw_test_only_never_written_to_plain_preferences"
         const val ENDPOINT_A = "https://a.example.org/ingest"
         const val ENDPOINT_B = "https://b.example.org/ingest"
     }

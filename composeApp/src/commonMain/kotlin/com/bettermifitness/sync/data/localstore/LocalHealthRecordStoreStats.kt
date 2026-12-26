@@ -54,6 +54,16 @@ suspend fun LocalHealthRecordStore.latestRecordTimestamp(accountId: String): Lon
     queries.getLatestRecordTimestamp(accountId).executeAsOne().latest
 }
 
+internal suspend fun LocalHealthRecordStore.firstVisibleRecords(
+    accountId: String,
+    metrics: Set<String>,
+    fromSeconds: Long,
+) = mutex.withLock {
+    metrics.flatMap(CloudRecordMapper::familyMetrics).mapNotNull { metric ->
+        queries.getFirstVisibleRecord(accountId, metric, fromSeconds).executeAsOneOrNull()
+    }
+}
+
 suspend fun LocalHealthRecordStore.startSyncRun(run: SyncRun) = mutex.withLock {
     queries.insertSyncRun(
         id = run.id,
@@ -97,6 +107,7 @@ suspend fun LocalHealthRecordStore.recentSyncRuns(accountId: String, limit: Int 
 
 /** Explicit erase of one account's local data; never called implicitly. */
 suspend fun LocalHealthRecordStore.clearAccount(accountId: String) = mutex.withLock {
+    eraseListener?.beforeLocalErase(accountId)
     queries.transaction {
         queries.deleteAccountDestinations(accountId)
         queries.deleteAccountRecords(accountId)

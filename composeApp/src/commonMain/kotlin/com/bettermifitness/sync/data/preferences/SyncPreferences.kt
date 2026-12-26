@@ -13,6 +13,7 @@ import com.bettermifitness.sync.notifications.NotificationState
 import com.bettermifitness.sync.notifications.NotificationStatePort
 import com.bettermifitness.sync.sync.MetricKeys
 import com.bettermifitness.sync.sync.SyncMethod
+import com.bettermifitness.sync.sync.SyncOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +56,12 @@ class SyncPreferences(
 
     val lastBackgroundSyncMessage: Flow<String?> =
         dataStore.data.map { it[LAST_BACKGROUND_SYNC_MESSAGE_KEY] }
+
+    // The home screen follows whichever run finished last. The process-wide
+    // coordinator can still hold the previous account's outcome after logout.
+    val latestSyncStatus: Flow<String?> = dataStore.data.map {
+        it[LATEST_SYNC_STATUS_KEY] ?: it[LAST_SYNC_STATUS_KEY] ?: it[LAST_BACKGROUND_SYNC_STATUS_KEY]
+    }
 
     /**
      * The one configured sync method (exactly one source per user).
@@ -194,6 +201,7 @@ class SyncPreferences(
 
     override suspend fun updateLastSyncOutcome(status: String, message: String?) {
         dataStore.edit { prefs ->
+            prefs[LATEST_SYNC_STATUS_KEY] = status
             prefs[LAST_SYNC_STATUS_KEY] = status
             if (message.isNullOrBlank()) {
                 prefs.remove(LAST_SYNC_MESSAGE_KEY)
@@ -205,6 +213,7 @@ class SyncPreferences(
 
     override suspend fun updateLastBackgroundSyncOutcome(status: String, message: String?) {
         dataStore.edit { prefs ->
+            prefs[LATEST_SYNC_STATUS_KEY] = status
             prefs[LAST_BACKGROUND_SYNC_STATUS_KEY] = status
             if (message.isNullOrBlank()) {
                 prefs.remove(LAST_BACKGROUND_SYNC_MESSAGE_KEY)
@@ -348,6 +357,14 @@ class SyncPreferences(
         dataStore.edit { it.removeSyncHistory() }
     }
 
+    internal fun MutablePreferences.clearExpiredLoginStatus() {
+        if (this[LAST_SYNC_STATUS_KEY] == SyncOutcome.STATUS_NOT_LOGGED_IN) {
+            remove(LAST_SYNC_STATUS_KEY)
+            remove(LAST_SYNC_MESSAGE_KEY)
+        }
+        if (this[LATEST_SYNC_STATUS_KEY] == SyncOutcome.STATUS_NOT_LOGGED_IN) remove(LATEST_SYNC_STATUS_KEY)
+    }
+
     /**
      * Removes sync-history keys from [this] edit, leaving user settings
      * untouched. Lets logout remove credentials and history in one
@@ -356,6 +373,7 @@ class SyncPreferences(
     internal fun MutablePreferences.removeSyncHistory() {
         remove(LAST_SYNC_KEY)
         remove(LAST_BACKGROUND_SYNC_KEY)
+        remove(LATEST_SYNC_STATUS_KEY)
         remove(LAST_SYNC_STATUS_KEY)
         remove(LAST_SYNC_MESSAGE_KEY)
         remove(LAST_BACKGROUND_SYNC_STATUS_KEY)
@@ -404,6 +422,7 @@ class SyncPreferences(
 
         private val LAST_SYNC_KEY = stringPreferencesKey("last_sync_time")
         private val LAST_BACKGROUND_SYNC_KEY = stringPreferencesKey("last_background_sync_time")
+        private val LATEST_SYNC_STATUS_KEY = stringPreferencesKey("latest_sync_status")
         private val LAST_SYNC_STATUS_KEY = stringPreferencesKey("last_sync_status")
         private val LAST_SYNC_MESSAGE_KEY = stringPreferencesKey("last_sync_message")
         private val LAST_BACKGROUND_SYNC_STATUS_KEY =

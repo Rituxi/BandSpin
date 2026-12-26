@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.bettermifitness.sync.data.ReloginStatePort
 import com.bettermifitness.sync.data.SilentRelogin
 import com.bettermifitness.sync.data.secrets.SecretStore
+import com.bettermifitness.sync.sync.SyncOutcome
 import com.mifitness.miclient.auth.MiCredentials
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,9 +97,41 @@ class TokenStoreTest {
         assertNull(store.lastSyncTime.first())
         assertNull(store.lastBackgroundSyncTime.first())
         assertNull(store.sync.lastSyncStatus.first())
+        assertNull(store.sync.latestSyncStatus.first())
 
         // Trusted device identity survives for the next sign-in.
         assertEquals("device-abc", store.credentials.loadDeviceId())
+    }
+
+    @Test
+    fun homeStatusFollowsTheLatestRunAndResetsOnSignIn() = runTest {
+        val data = FakeDataStore()
+        val store = TokenStore(data)
+        val login = MiCredentials("111", "key", "token", "pass", "device", "cn")
+        store.saveCredentials(login)
+        store.setAutoSync(true)
+        store.updateLastSync("2026-12-09T10:00:00")
+        store.sync.updateLastSyncOutcome(SyncOutcome.STATUS_NOT_LOGGED_IN, "expired")
+        assertEquals(SyncOutcome.STATUS_NOT_LOGGED_IN, store.sync.latestSyncStatus.first())
+        store.saveCredentials(login)
+        assertNull(store.sync.latestSyncStatus.first())
+        assertNull(store.sync.lastSyncMessage.first())
+        assertNotNull(store.lastSyncTime.first())
+
+        store.sync.updateLastSyncOutcome(SyncOutcome.STATUS_PARTIAL_SUCCESS, null)
+        store.sync.updateLastBackgroundSyncOutcome(SyncOutcome.STATUS_SUCCESS, null)
+        assertEquals(SyncOutcome.STATUS_SUCCESS, SyncPreferences(data).latestSyncStatus.first())
+        assertEquals(SyncOutcome.STATUS_PARTIAL_SUCCESS, store.sync.lastSyncStatus.first())
+        store.sync.updateLastSyncOutcome(SyncOutcome.STATUS_FAILED, "failed")
+        assertEquals(SyncOutcome.STATUS_FAILED, store.sync.latestSyncStatus.first())
+
+        // A sign-in opened from an expiry notification can replace the account directly.
+        store.saveCredentials(login.copy(userId = "222"))
+        assertNull(store.sync.latestSyncStatus.first())
+        assertNull(store.sync.lastBackgroundSyncStatus.first())
+        assertNull(store.lastSyncTime.first())
+        assertTrue(store.autoSync.first())
+        assertEquals(ManualSyncBinding("222", 1L), store.manualSyncBinding())
     }
 
     @Test

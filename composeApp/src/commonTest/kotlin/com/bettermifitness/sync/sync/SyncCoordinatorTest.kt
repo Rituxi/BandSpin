@@ -185,11 +185,23 @@ class SyncCoordinatorTest {
             token = "t",
             session = session,
             runner = FakeSyncRunner(),
-            completionListener = SyncCompletionListener { completions += it },
+            completionListener = SyncCompletionListener { id, _ -> completions += id },
         ).run(requestHealthPermissions = false)
 
         assertEquals(SyncOutcome.Skipped, outcome)
         assertEquals(listOf("111"), completions)
+    }
+
+    @Test
+    fun partialReadCannotPublishAnIncompleteDay() {
+        val partial = SyncRunResult(
+            attempted = 2, succeeded = 1, failed = 1, totalRecords = 1,
+            hadRetryableFailure = true, hadAuthFailure = false, errorMessages = listOf("unavailable"),
+        )
+        assertTrue(!partial.canPublishDays())
+        assertTrue(!partial.copy(succeeded = 0, failed = 2).canPublishDays())
+        assertTrue(!partial.copy(succeeded = 2, failed = 0, sessionChanged = true).canPublishDays())
+        assertTrue(partial.copy(succeeded = 2, failed = 0).canPublishDays())
     }
 
     @Test
@@ -230,18 +242,66 @@ class SyncCoordinatorTest {
                     hadRetryableFailure = false, hadAuthFailure = false, errorMessages = emptyList(),
                 ),
             ),
-            completionListener = SyncCompletionListener { completions += it },
+            completionListener = SyncCompletionListener { id, manual -> completions += "$id/$manual" },
         )
         assertEquals(SyncOutcome.Success, sync.run(requestHealthPermissions = false))
-        assertEquals(listOf("111"), completions)
+        assertEquals(listOf("111/true"), completions)
         assertEquals(
             SyncOutcome.Success,
             sync.run(requestHealthPermissions = false, recordAsBackground = true, userInitiated = false),
         )
-        assertEquals(listOf("111", "111"), completions)
+        assertEquals(listOf("111/true", "111/false"), completions)
         session.activeUserId = "222"
         assertEquals(SyncOutcome.Skipped, sync.run(expectedUserId = "111", requestHealthPermissions = false))
-        assertEquals(listOf("111", "111"), completions)
+        assertEquals(listOf("111/true", "111/false"), completions)
+    }
+
+    @Test
+    fun permissionOrSameAccountSessionChangeDuringIngestDefersPublishing() = runBlocking {
+        val session = FakeSession(true).apply { activeUserId = "111" }
+        val prefs = FakePrefs()
+        val completions = mutableListOf<String>()
+        var phase = 0
+        val sync = coordinator(
+            prefs = prefs,
+            token = "t",
+            session = session,
+            runner = FakeSyncRunner(
+                onSync = {
+                    when (++phase) {
+                        1 -> session.activeSessionGeneration++
+                        2 -> prefs.enabledMetrics.value = setOf(MetricKeys.STEPS)
+                    }
+                },
+            ),
+            completionListener = SyncCompletionListener { id, _ -> completions += id },
+        )
+        repeat(2) { sync.run(requestHealthPermissions = false) }
+        assertTrue(completions.isEmpty())
+        sync.run(requestHealthPermissions = false)
+        assertEquals(listOf("111"), completions)
+    }
+
+    @Test
+    fun sessionOrMetricsChangedWhileRecordingOutcomeCannotStartAnUpload() = runBlocking {
+        val session = FakeSession(true).apply { activeUserId = "111" }
+        val prefs = FakePrefs()
+        val completions = mutableListOf<String>()
+        val sync = coordinator(
+            prefs = prefs,
+            token = "t",
+            session = session,
+            runner = FakeSyncRunner(result = SyncRunResult(1, 1, 0, 10, false, false, emptyList())),
+            completionListener = SyncCompletionListener { id, _ -> completions += id },
+        )
+        prefs.onRecord = { session.activeSessionGeneration++ }
+        sync.run(requestHealthPermissions = false)
+        prefs.onRecord = { prefs.enabledMetrics.value = setOf(MetricKeys.STEPS) }
+        sync.run(requestHealthPermissions = false)
+        assertTrue(completions.isEmpty())
+        prefs.onRecord = {}
+        sync.run(requestHealthPermissions = false)
+        assertEquals(listOf("111"), completions)
     }
 
     @Test
@@ -490,6 +550,7 @@ class SyncCoordinatorTest {
 
     private class FakeSession(private val ok: Boolean) : SyncSessionPort {
         var staleRefreshes = 0
+        override var activeSessionGeneration = 0L
         var ensureActiveCalls = 0
         var activeUserId: String? = null
         override val activeUserIdOrNull: String? get() = activeUserId
@@ -524,6 +585,7 @@ class SyncCoordinatorTest {
         var lastBgMessage: String? = null
         var lastSyncStamp: String? = null
         var lastBgSyncStamp: String? = null
+        var onRecord: () -> Unit = {}
 
         override suspend fun updateLastSync(timestamp: String) {
             lastSyncStamp = timestamp
@@ -534,6 +596,7 @@ class SyncCoordinatorTest {
         override suspend fun updateLastSyncOutcome(status: String, message: String?) {
             lastStatus = status
             lastMessage = message
+            onRecord()
         }
         override suspend fun updateLastBackgroundSyncOutcome(status: String, message: String?) {
             lastBgStatus = status

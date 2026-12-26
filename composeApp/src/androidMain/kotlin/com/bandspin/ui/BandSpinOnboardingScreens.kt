@@ -410,7 +410,7 @@ fun BandSpinTokenScreen(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "粘贴连接口令，开启手环自动同步。",
+            text = "粘贴小程序「状态」的连接码，开启云端同步。",
             style = BandSpinTypography.Title3,
             color = BandSpinColors.LabelSecondary,
         )
@@ -430,7 +430,7 @@ fun BandSpinTokenScreen(
 
         Text(
             text = state.destinationHost?.let { "开启后将向 $it 发送健康数据。" }
-                ?: "支持短连接口令，也兼容标准 HTTPS 同步地址。",
+                ?: "选择「稍后配置」仅同步到本机。也支持自定义 HTTPS 接收地址。",
             style = BandSpinTypography.Footnote,
             color = BandSpinColors.LabelSecondary,
             modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 12.dp),

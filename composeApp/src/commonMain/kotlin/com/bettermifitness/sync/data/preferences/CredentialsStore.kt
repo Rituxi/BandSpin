@@ -52,23 +52,20 @@ class CredentialsStore(
         saveCredentials(credentials) {}
 
     /**
-     * A fresh manual sign-in supersedes any pending logout. If one is
-     * pending, its cleanup (previous account data + [onPendingLogoutCleanup],
-     * i.e. sync history) finishes in the same edit, before the new
-     * credentials land and the marker clears — the new account never
-     * inherits the previous account's history. Phone settings and the
-     * trusted device ID are preserved.
+     * A manual sign-in can follow a pending logout or replace an expired
+     * account directly. Run [onSignIn] in the credential transaction so the
+     * new session cannot inherit the previous account's sync state.
      */
     suspend fun saveCredentials(
         credentials: MiCredentials,
-        onPendingLogoutCleanup: MutablePreferences.() -> Unit,
+        onSignIn: MutablePreferences.(resetHistory: Boolean) -> Unit,
     ) {
         var deviceIdToMirror: String? = null
         dataStore.edit {
-            if (it[LOGOUT_PENDING_KEY] == true) {
-                it.removeCredentials()
-                it.onPendingLogoutCleanup()
-            }
+            val previous = it[MI_USER_ID_KEY]
+            val reset = it[LOGOUT_PENDING_KEY] == true || (previous != null && previous != credentials.userId)
+            if (reset) it.removeCredentials()
+            it.onSignIn(reset)
             it.writeCredentials(credentials, promoteAuthenticatedDeviceId = true)
             it.remove(LOGOUT_PENDING_KEY)
             deviceIdToMirror = it[DEVICE_ID_KEY]

@@ -6,9 +6,13 @@ import com.bandspin.relay.BandSpinRelayCoordinator
 import com.bandspin.relay.ledger.DataStoreRelayLedgerBackend
 import com.bandspin.relay.ledger.DeliveryLedgerStore
 import com.bandspin.relay.ledger.RelayLedgerBackend
+import com.bandspin.relay.state.KtorStateApi
+import com.bandspin.relay.state.StateApi
+import com.bandspin.relay.state.StateDelivery
 import com.bandspin.relay.transport.KtorRelayUploader
 import com.bandspin.relay.transport.RelayTransport
 import com.bettermifitness.sync.data.localstore.HealthDestinationWriter
+import com.bettermifitness.sync.data.localstore.LocalEraseListener
 import com.bettermifitness.sync.di.androidAppContext
 import com.bettermifitness.sync.di.initKoin
 import com.bettermifitness.sync.health.HealthAvailability
@@ -38,7 +42,10 @@ fun bandSpinModule(): Module = module {
     }
 
     single { DeliveryLedgerStore(backend = get()) }
+    single<LocalEraseListener> { get<DeliveryLedgerStore>() }
     single<RelayTransport> { KtorRelayUploader() }
+    single<StateApi> { KtorStateApi() }
+    single { StateDelivery(get(), get(), get()) }
 
     single {
         BandSpinRelayCoordinator(
@@ -47,6 +54,7 @@ fun bandSpinModule(): Module = module {
             syncPreferences = get(),
             ledgerStore = get(),
             transport = get(),
+            stateDelivery = get(),
         )
     }
 
