@@ -127,7 +127,8 @@ class DeliveryLedgerStore(
                 delivered = emptyMap(),
                 pendingDates = emptySet(),
                 state = current.state?.copy(
-                    attempt = emptyMap(), sentMetrics = emptyMap(), events = emptyMap(), rejected = emptyMap(),
+                    attempt = emptyMap(), queuedMetrics = emptyMap(), sentMetrics = emptyMap(),
+                    events = emptyMap(), rejected = emptyMap(),
                     splitDates = emptySet(), batchLimit = StateProgress.MAX_DAYS, history = null,
                 ),
             )

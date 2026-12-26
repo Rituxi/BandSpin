@@ -12,6 +12,8 @@ data class StateProgress(
     val checkpoint: StateCheckpoint,
     val issued: Long = checkpoint.lastSequence,
     val attempt: Map<String, String> = emptyMap(),
+    // A day waiting for its first quota slot cannot authorize a cloud withdrawal.
+    val queuedMetrics: Map<String, Set<String>> = emptyMap(),
     val sentMetrics: Map<String, Set<String>> = emptyMap(),
     val events: Map<String, Set<Long>> = emptyMap(),
     val retryAt: Long = 0,

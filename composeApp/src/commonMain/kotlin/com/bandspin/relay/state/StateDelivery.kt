@@ -68,7 +68,7 @@ class StateDelivery(
             if (!progress.ready(now(), manual, batch) || !current()) break
             val writer = secrets.get(progress.secretName)
             if (writer == null) {
-                stop(id, account, "请重新连接 State")
+                stop(id, account, "请重新连接")
                 break
             }
             val hashes = batch.associate { it.date to it.hash }
@@ -76,6 +76,7 @@ class StateDelivery(
             progress = progress.copy(
                 issued = sequence,
                 attempt = hashes,
+                queuedMetrics = progress.queuedMetrics - hashes.keys,
                 sentMetrics = progress.sentMetrics + hashes.keys.associateWith { metrics },
             )
             // Drop the old confirmation BEFORE sending. If B is accepted but its reply is lost,
@@ -128,7 +129,7 @@ class StateDelivery(
     ): Boolean {
         val writer = secrets.get(progress.secretName)
         if (writer == null) {
-            stop(id, account, "请重新连接 State")
+            stop(id, account, "请重新连接")
             return false
         }
         if (!current()) return false
@@ -210,11 +211,12 @@ class StateDelivery(
     }
 
     private fun StateReply.Failure.pairingMessage(): String = when {
-        status == 401 || status == 409 -> "连接码已失效，请在小程序重新生成"
-        code == "GATEWAY" -> "State 入口暂不可用，请稍后重试"
-        status == 403 -> "账号暂时无法连接 State"
+        status == 401 -> "连接口令已失效，请使用新口令"
+        status == 409 -> "连接状态已变化，请重试"
+        code == "GATEWAY" || status == 503 -> "服务暂不可用，请稍后重试"
+        status == 403 -> "当前账号暂时无法连接"
         status == 429 -> "连接过于频繁，请稍后再试"
-        else -> "连接未确认，请检查网络并重新生成连接码"
+        else -> "连接未成功，请检查网络并使用新口令重试"
     }
 
     internal companion object {

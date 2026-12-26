@@ -20,9 +20,6 @@ object ConnectionTokenCodec {
 
     fun isValidInput(input: String) = isPairingCode(input) || isValid(input)
 
-    fun destinationHost(input: String): String? =
-        if (isPairingCode(input)) STATE_HOST else (parse(input) as? ParsedConnectionToken.RemoteEndpoint)?.maskedLabel
-
     // Only the authenticated exchange can supply a State writer. Never accept it as a custom URL.
     internal fun stateWriter(connectionToken: String): String? {
         if (!connectionToken.startsWith(BS1_PREFIX) || connectionToken.length > 4096) return null
@@ -54,7 +51,7 @@ object ConnectionTokenCodec {
     )
 
     /**
-     * 将目标投递地址与可选密钥编码为 `bs1_` 自包含短口令（供小程序端生成算法对齐及单元测试回环校验）。
+     * 将目标投递地址与可选密钥编码为 `bs1_` 自包含短口令。
      */
     @OptIn(ExperimentalEncodingApi::class)
     fun encodeBs1Token(

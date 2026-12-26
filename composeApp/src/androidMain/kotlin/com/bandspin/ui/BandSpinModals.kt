@@ -371,7 +371,7 @@ fun EditConnectionTokenSheet(
             Text(
                 text = when {
                     account?.requiresReconnect == true -> "请重新连接"
-                    state != null -> "State 已连接"
+                    state != null -> "云端已连接"
                     else -> "同步口令"
                 },
                 style = BandSpinTypography.Footnote,
@@ -386,7 +386,7 @@ fun EditConnectionTokenSheet(
                     draft = it
                     onEdit()
                 },
-                placeholder = if (state != null) "粘贴新连接码以换绑" else "粘贴连接码或同步地址",
+                placeholder = if (state != null) "输入新口令以更换连接" else "连接口令或同步地址",
                 showValidCheck = parsed != null || pairing,
                 showPastePill = true,
                 enabled = !saving,
@@ -410,15 +410,15 @@ fun EditConnectionTokenSheet(
                 text = when {
                     saving -> "正在保存，请稍候…"
                     error != null -> error
-                    pairing -> "连接后，按小程序「状态」的授权范围上传健康数据。"
-                    clearing -> "保存后停止投递，保留本机数据。"
+                    pairing -> "连接后，仅同步你已授权的健康数据。"
+                    clearing -> "保存后停止上传，保留本机数据。"
                     parsed is ParsedConnectionToken.RemoteEndpoint ->
-                        "下次同步将向 ${parsed.maskedLabel} 发送健康数据。清空并保存可停止投递。"
+                        "下次同步时，健康数据将发送到自定义接收端。清空并保存可停止上传。"
                     parsed is ParsedConnectionToken.LocalPreview -> "预览口令仅用于本机，不会上传。"
-                    draft.isNotBlank() -> "请检查连接码或 HTTPS 地址是否完整。"
-                    account?.requiresReconnect == true -> account.lastRelayError ?: "请在小程序重新生成连接码。"
+                    draft.isNotBlank() -> "请检查连接口令或同步地址是否完整。"
+                    account?.requiresReconnect == true -> account.lastRelayError ?: "请输入新的连接口令。"
                     state != null -> stateDescription(account)
-                    else -> "请在小程序「状态」生成一次性连接码，10 分钟内有效。也支持自定义 HTTPS 地址。"
+                    else -> "输入或粘贴口令，开启云端同步。"
                 },
                 style = BandSpinTypography.Footnote,
                 color = if (error == null) BandSpinColors.LabelSecondary else BandSpinColors.Red,

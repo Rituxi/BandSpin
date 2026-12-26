@@ -463,7 +463,9 @@ class RelayIntegrationTest {
         activeUserIdOrNull = "a"
         val old = account()
         onExchange = { StateReply.Failure(401, "PAIR_EXPIRED") }
-        assertNotNull(relay.configure("a", CODE))
+        assertEquals("连接口令已失效，请使用新口令", relay.configure("a", CODE))
+        onExchange = { StateReply.Failure(409, "STATE_CHANGED") }
+        assertEquals("连接状态已变化，请重试", relay.configure("a", CODE))
         assertEquals(old, account())
         assertNull(relay.configure("a", ""))
         assertTrue(secrets.isEmpty())
@@ -499,6 +501,21 @@ class RelayIntegrationTest {
         assertEquals(100, uploads.last().batch.days.single().summary.activity?.steps)
         assertTrue(account().pendingDates.isEmpty())
         assertEquals(0, statusReads)
+    }
+
+    @Test
+    fun aDayRemovedBeforeItsFirstUploadIsNotAWithdrawal() = exercise {
+        server = server.copy(nextManualAt = Instant.fromEpochSeconds(now + 60))
+        connect()
+        insert("a", 123)
+        relay.afterSync("a")
+        assertEquals(setOf(DATE), account().pendingDates)
+        local.replaceRange("a", MetricKeys.STEPS, DAY, DAY + 1, emptyList())
+        now += 60
+        coordinator().afterSync("a")
+        assertTrue(uploads.isEmpty())
+        assertTrue(account().pendingDates.isEmpty())
+        assertTrue(assertNotNull(account().state).queuedMetrics.isEmpty())
     }
 
     @Test
@@ -671,6 +688,59 @@ class RelayIntegrationTest {
         assertTrue(account().pendingDates.isEmpty())
         assertNull(relay.historyOffer("a"))
         assertNull(relay.historyOffer("b"))
+    }
+
+    @Test
+    fun interruptedHistorySurvivesTemporarilyDisablingItsMetrics() = exercise {
+        server = server.copy(metrics = setOf("activity", "heart"))
+        insert("a", 400, DAY - 35 * 86_400L)
+        connect()
+        assertTrue(relay.queueHistory("a", account().revision, assertNotNull(relay.historyOffer("a"))))
+        onUpload = { StateReply.Failure(503, "UNAVAILABLE", 30) }
+        relay.afterSync("a")
+        val pending = uploads.single().batch.days
+        now += 30
+        for (metric in listOf(MetricKeys.SLEEP, MetricKeys.HEART_RATE)) {
+            enabledMetrics.value = setOf(metric)
+            coordinator().afterSync("a")
+            assertEquals(1, uploads.size)
+            assertEquals(setOf(pending.single().date), account().pendingDates)
+        }
+        enabledMetrics.value = setOf(MetricKeys.STEPS)
+        onUpload = { success(it) }
+        coordinator().afterSync("a")
+        assertEquals(pending, uploads.last().batch.days)
+        assertEquals(listOf(1L, 1L), uploads.map { it.sequence })
+        assertTrue(account().pendingDates.isEmpty())
+    }
+
+    @Test
+    fun pausedStepsDoNotBlockEarlierHeartRateHistory() = exercise {
+        server = server.copy(metrics = setOf("activity", "heart"), nextManualAt = Instant.fromEpochSeconds(now + 60))
+        enabledMetrics.value = setOf(MetricKeys.STEPS, MetricKeys.HEART_RATE)
+        repeat(30) { insert("a", 400, DAY - (14 + it) * 86_400L) }
+        // One heart-rate day predates this page, the other leaves the rolling window at midnight.
+        val heart = listOf(50, 13).map { HeartRateSample(DAY - it * 86_400L, 71, 32) }
+        local.upsert("a", CloudRecordMapper.heartRate(heart, now, null, SyncMethod.MI_CLOUD))
+        connect()
+        assertTrue(relay.queueHistory("a", account().revision, assertNotNull(relay.historyOffer("a"))))
+        relay.afterSync("a")
+        assertTrue(uploads.isEmpty())
+        assertEquals(31, account().pendingDates.size)
+        now += 86_400
+        enabledMetrics.value = setOf(MetricKeys.HEART_RATE)
+        repeat(2) { coordinator().afterSync("a") }
+        val sent = uploads.flatMap { it.batch.days }
+        assertEquals(listOf(71, 71), sent.map { it.summary.heart?.avgBpm })
+        assertTrue(sent.all { it.summary.activity == null })
+        assertEquals(30, account().pendingDates.size)
+        enabledMetrics.value = setOf(MetricKeys.STEPS, MetricKeys.HEART_RATE)
+        coordinator().afterSync("a")
+        assertEquals(30, uploads.last().batch.days.size)
+        assertTrue(uploads.last().batch.days.all { it.summary.activity?.steps == 400 })
+        assertTrue(uploads.all { it.batch.withdrawnDates.isEmpty() })
+        assertTrue(account().pendingDates.isEmpty())
+        assertTrue(assertNotNull(account().state).queuedMetrics.isEmpty())
     }
 
     @Test

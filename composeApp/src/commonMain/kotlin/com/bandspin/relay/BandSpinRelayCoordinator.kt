@@ -183,6 +183,7 @@ class BandSpinRelayCoordinator(
         val progress = account.state
         val checkpoint = progress?.checkpoint
         val metrics = checkpoint?.allowedMetrics(key.window.metrics) ?: key.window.metrics
+        if (checkpoint != null && metrics.isEmpty()) return false
         val window = key.window.copy(metrics = metrics)
         val floor = checkpoint?.minDate?.let(LocalCalendarMath::parseIsoDateToEpochDay) ?: Long.MIN_VALUE
         val start = maxOf(window.first, floor)
@@ -192,12 +193,16 @@ class BandSpinRelayCoordinator(
         var aggregated = 0
         val history = progress?.history
         val firstDate = LocalCalendarMath.formatEpochDay(start)
-        val hasOlderPending = pending.any { it < firstDate && it !in rejected }
-        val backfill = if (history?.active == true && !hasOlderPending && metrics.isNotEmpty()) {
+        val sentMetrics = progress?.sentMetrics.orEmpty()
+        val queuedMetrics = progress?.queuedMetrics.orEmpty()
+        val paused = (sentMetrics + queuedMetrics).filterValues { !metrics.containsAll(it) }.keys
+        val deferred = rejected.keys + paused
+        val hasOlderPending = pending.any { it < firstDate && it !in deferred }
+        val backfill = if (history?.active == true && !hasOlderPending) {
             val before = minOf(start, history.before)
             maxOf(history.from, floor, before - StateProgress.MAX_DAYS) until before
         } else null
-        val pages = pages(start, window.today, pending, progress, backfill)
+        val pages = pages(start, window.today, pending, progress, backfill, deferred)
         val send = account.isRemoteEndpointConfigured && !account.requiresReconnect
         for (page in pages) {
             if (!sameSession(id, key.generation)) return false
@@ -207,11 +212,11 @@ class BandSpinRelayCoordinator(
             for (day in page) {
                 val date = LocalCalendarMath.formatEpochDay(day)
                 if (day < start && date !in pending && (backfill == null || day !in backfill)) continue
-                pending.remove(date)
                 val packet = packets[date]
-                // An empty day is a withdrawal only if the previously sent metrics were actually read.
-                val previous = progress?.sentMetrics?.get(date)
-                if (packet == null && (previous == null || !metrics.containsAll(previous))) continue
+                // A disabled metric can hide a pending day. Keep it queued until we can check for a withdrawal.
+                if (packet == null && date in paused) continue
+                pending.remove(date)
+                if (packet == null && date !in sentMetrics) continue
                 val change = DayChange(date, packet)
                 if (packet != null && account.delivered[date] == change.hash) continue
                 pending += date
@@ -231,6 +236,7 @@ class BandSpinRelayCoordinator(
             pendingDates = pending,
             delivered = account.delivered.filterKeys(::keep),
             state = progress?.copy(
+                queuedMetrics = (pending - sentMetrics.keys).associateWith { queuedMetrics[it] ?: metrics },
                 rejected = rejected.filterKeys { it in pending },
                 splitDates = progress.splitDates.intersect(pending),
                 history = if (backfill != null) {
@@ -263,6 +269,7 @@ class BandSpinRelayCoordinator(
         pending: Set<String>,
         progress: StateProgress?,
         backfill: LongRange?,
+        deferred: Set<String>,
     ): List<LongRange> {
         val firstDate = LocalCalendarMath.formatEpochDay(first)
         val older = pending.filter { it < firstDate }.sorted()
@@ -272,8 +279,9 @@ class BandSpinRelayCoordinator(
                 val earliest = LocalCalendarMath.parseIsoDateToEpochDay(older.first()) ?: first
                 older.takeWhile { it < LocalCalendarMath.formatEpochDay(earliest + PAGE_DAYS) }
             } else {
-                val eligible = older.filterNot { it in progress.rejected }.take(StateProgress.MAX_DAYS)
-                older.filter { it in eligible || it in progress.attempt || it in progress.rejected || it in progress.splitDates }
+                // Recheck deferred days without letting them consume the entire page.
+                val eligible = older.filterNot { it in deferred }.take(StateProgress.MAX_DAYS)
+                older.filter { it in eligible || it in progress.attempt || it in deferred || it in progress.splitDates }
             }
             for (day in dates.mapNotNull(LocalCalendarMath::parseIsoDateToEpochDay)) {
                 val last = pages.lastOrNull()

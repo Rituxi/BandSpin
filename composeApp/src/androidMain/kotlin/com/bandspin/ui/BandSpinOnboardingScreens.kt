@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -74,7 +76,7 @@ data class TokenScreenState(
     val hasClipboardCandidate: Boolean,
     val isSubmitting: Boolean,
     val showBackButton: Boolean,
-    val destinationHost: String? = null,
+    val isCustomReceiver: Boolean = false,
 )
 
 data class TokenScreenActions(
@@ -334,9 +336,9 @@ fun BandSpinTokenScreen(
     val trimmed = state.tokenInput.trim()
     val canProceed = state.isTokenValid || (trimmed.isEmpty() && state.hasClipboardCandidate)
     val ctaLabel = when {
-        state.isSubmitting -> "正在开启…"
-        trimmed.isEmpty() && state.hasClipboardCandidate -> "粘贴口令并开启"
-        else -> "开启同步"
+        state.isSubmitting -> "正在连接…"
+        trimmed.isEmpty() && state.hasClipboardCandidate -> "粘贴并连接"
+        else -> "连接并同步"
     }
 
     Column(
@@ -386,20 +388,22 @@ fun BandSpinTokenScreen(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp, bottom = 26.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            OnboardingHaloEmblem {
-                BandSpinSfIcon(
-                    symbol = BandSpinSfSymbol.Link,
-                    contentDescription = null,
-                    size = 42.dp,
-                    weight = SfGlyphWeight.Medium,
-                    tint = BandSpinColors.Blue,
-                )
+        if (!WindowInsets.isImeVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp, bottom = 26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                OnboardingHaloEmblem {
+                    BandSpinSfIcon(
+                        symbol = BandSpinSfSymbol.Link,
+                        contentDescription = null,
+                        size = 42.dp,
+                        weight = SfGlyphWeight.Medium,
+                        tint = BandSpinColors.Blue,
+                    )
+                }
             }
         }
 
@@ -410,7 +414,7 @@ fun BandSpinTokenScreen(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "粘贴小程序「状态」的连接码，开启云端同步。",
+            text = "输入口令，开启云端同步。",
             style = BandSpinTypography.Title3,
             color = BandSpinColors.LabelSecondary,
         )
@@ -429,8 +433,11 @@ fun BandSpinTokenScreen(
         )
 
         Text(
-            text = state.destinationHost?.let { "开启后将向 $it 发送健康数据。" }
-                ?: "选择「稍后配置」仅同步到本机。也支持自定义 HTTPS 接收地址。",
+            text = if (state.isCustomReceiver) {
+                "健康数据将发送到自定义接收端，请仅使用可信口令。"
+            } else {
+                "选择「稍后配置」可仅同步到本机。"
+            },
             style = BandSpinTypography.Footnote,
             color = BandSpinColors.LabelSecondary,
             modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 12.dp),

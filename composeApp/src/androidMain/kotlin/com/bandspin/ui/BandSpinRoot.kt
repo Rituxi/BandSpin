@@ -528,14 +528,13 @@ private fun BandSpinLiveScaffold(
                         ),
                     )
                     ActiveScreen.Token -> {
-                        val clipCandidate = ConnectionTokenCodec.looksLikeClipboardCandidate(ctx.clipboardText)
-                        val destination = ConnectionTokenCodec.destinationHost(tokenDraft.ifBlank { ctx.clipboardText.orEmpty() })
+                        val candidate = tokenDraft.trim().ifEmpty { ctx.clipboardText.orEmpty().trim() }
                         BandSpinTokenScreen(
                             state = TokenScreenState(
                                 tokenInput = tokenDraft,
                                 isTokenValid = ConnectionTokenCodec.isValidInput(tokenDraft),
-                                hasClipboardCandidate = clipCandidate,
-                                destinationHost = destination,
+                                hasClipboardCandidate = ctx.clipboardText != null,
+                                isCustomReceiver = ConnectionTokenCodec.parse(candidate) is ParsedConnectionToken.RemoteEndpoint,
                                 isSubmitting = tokenSubmitting,
                                 showBackButton = false,
                             ),
@@ -550,15 +549,11 @@ private fun BandSpinLiveScaffold(
                                     }
                                 },
                                 onSubmitOrPasteAndStart = {
-                                    var effective = tokenDraft.trim()
-                                    if (effective.isEmpty() && clipCandidate) {
-                                        effective = ctx.clipboardText?.trim().orEmpty()
-                                        tokenDraft = effective
-                                    }
-                                    if (ConnectionTokenCodec.isValidInput(effective) && !tokenSubmitting) {
+                                    if (ConnectionTokenCodec.isValidInput(candidate) && !tokenSubmitting) {
+                                        tokenDraft = candidate
                                         tokenSubmitting = true
                                         scope.launch {
-                                            val error = callbacks.saveToken(effective)
+                                            val error = callbacks.saveToken(candidate)
                                             tokenSubmitting = false
                                             if (error == null) {
                                                 tokenDraft = ""
@@ -569,7 +564,7 @@ private fun BandSpinLiveScaffold(
                                             }
                                         }
                                     } else {
-                                        callbacks.onShowToast("请粘贴有效的连接口令或 HTTPS 同步地址")
+                                        callbacks.onShowToast("请输入有效的连接口令或同步地址")
                                     }
                                 },
                                 onSkipForLater = {
@@ -755,7 +750,7 @@ private fun LiveModalOverlays(
                 when {
                     nextToken.isEmpty() -> callbacks.onShowToast("本机已停止上传")
                     ConnectionTokenCodec.isPairingCode(nextToken) -> {
-                        callbacks.onShowToast("State 已连接")
+                        callbacks.onShowToast("云端已连接")
                         callbacks.onTriggerSync()
                     }
                     else -> callbacks.onShowToast("连接口令已更新")
@@ -803,7 +798,7 @@ private fun LiveHomePane(
     val account = relaySettings.account
     val (tokenStatusText, tokenNeedsSetup) = when {
         account.requiresReconnect -> "请重新连接" to true
-        account.state != null -> "State 已连接" to false
+        account.state != null -> "已连接" to false
         account.parsedToken is ParsedConnectionToken.RemoteEndpoint -> "已配置" to false
         account.parsedToken is ParsedConnectionToken.LocalPreview -> "预览口令" to false
         else -> "未配置" to true
