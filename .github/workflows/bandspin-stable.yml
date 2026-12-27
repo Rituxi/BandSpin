@@ -1,0 +1,75 @@
+name: BandSpin · 发布稳定版
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: GitHub Release 标签（如 v1.3.2+11）
+        required: true
+      notes:
+        description: 给用户看的更新说明（最多 400 字）
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bandspin-stable
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Rituxi/BandSpin' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: android-release
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - name: 核对已签名的正式包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+([0-9]+)$ ]]
+          code=$((10000000 + BASH_REMATCH[1]))
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p BandSpin.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs BandSpin.apk > cert.txt
+          grep -F 'certificate SHA-256 digest: eb42967d6f68e7d833eaa6427a40a1226578d1e09430518daf590ddb33f6e3a1' cert.txt
+          "$tools/aapt" dump badging BandSpin.apk > package.txt
+          grep -F "package: name='com.bandspin.sync' versionCode='$code' versionName='${TAG#v}'" package.txt
+          echo "CODE=$code" >> "$GITHUB_ENV"
+
+      - name: 上传到坚果云并校验，最后切换稳定版
+        env:
+          DAV: ${{ secrets.BANDSPIN_DAV }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, urllib.request
+          data = pathlib.Path('BandSpin.apk').read_bytes()
+          code = int(os.environ['CODE'])
+          notes = os.environ['NOTES'].strip()
+          if not 1 <= len(notes) <= 400:
+              raise ValueError('更新说明需要 1 至 400 字')
+          manifest = dict(versionCode=code, versionName=os.environ['TAG'][1:], notes=notes,
+                          size=len(data), sha256=hashlib.sha256(data).hexdigest())
+          def dav(name, content=None):
+              req = urllib.request.Request('https://dav.jianguoyun.com/dav/BandSpin/' + name,
+                                           data=content, method='GET' if content is None else 'PUT')
+              req.add_unredirected_header('Authorization', 'Basic ' + os.environ['DAV'])
+              with urllib.request.urlopen(req, timeout=90) as r:
+                  return r.read()
+          old = json.loads(dav('latest.json'))
+          if old['versionCode'] > code or (old['versionCode'] == code and old['sha256'] != manifest['sha256']):
+              raise ValueError('不能降级或替换同版本安装包')
+          filename = f'BandSpin-{code}.apk'
+          dav(filename, data)
+          if dav(filename) != data:
+              raise ValueError('坚果云安装包校验失败')
+          dav('latest.json', json.dumps(manifest, ensure_ascii=False).encode())
+          if json.loads(dav('latest.json')) != manifest:
+              raise ValueError('版本信息校验失败')
+          print('稳定版已发布', manifest['versionName'], manifest['sha256'])
+          PY

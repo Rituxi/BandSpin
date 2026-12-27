@@ -2,7 +2,7 @@
 
 面向 Android 的小米运动健康同步工具。登录小米账号后，可将手环、手表和体脂秤的记录同步到本机，支持手动同步、后台同步和快捷设置磁贴。
 
-**[下载 BandSpin.apk](https://github.com/Rituxi/BandSpin/releases/latest/download/BandSpin.apk)** · [版本记录](https://github.com/Rituxi/BandSpin/releases) · Android 12 及以上，ARM64 / ARMv7
+**[下载稳定版](https://bandspin.luro.928889.xyz/BandSpin.apk)** · [GitHub 最新构建](https://github.com/Rituxi/BandSpin/releases/latest/download/BandSpin.apk) · [版本记录](https://github.com/Rituxi/BandSpin/releases) · Android 12 及以上，ARM64 / ARMv7
 
 ## 数据与隐私
 
@@ -30,6 +30,10 @@
 如需撤销其他手机的权限或清空云端记录，请在生成口令的应用中操作。清空不影响本机和小米运动健康的记录。重新连接后，从清空日的次日（北京时间）开始同步。
 
 ## 版本与签名
+
+打开 BandSpin 时每天最多自动检查一次稳定版，也可在登录页右上角或同步首页右上角「…」中选择「检查更新」。检查时只读取公开版本信息，不发送小米账号、口令或健康记录。确认更新后才下载安装包。首次安装时，按系统提示允许 BandSpin 安装应用，返回后确认安装。
+
+应用内更新与 GitHub 的最新构建独立。维护者可在 [发布稳定版](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-stable.yml) 选择 `main`，填写已签名的 Release 标签和更新说明，运行一次即可。工作流校验签名和版本，将 APK 上传至坚果云并核对下载内容，最后更新 `latest.json`。只读入口的版本缓存为两分钟。
 
 Android 应用 ID 为 `com.bandspin.sync`，可与上游客户端独立安装。从 `1.3.2+5` 起，使用当前证书签名的版本支持覆盖升级。
 

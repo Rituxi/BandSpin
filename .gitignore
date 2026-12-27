@@ -67,3 +67,4 @@ detekt-baseline*.xml
 research/
 
 .kotlin/
+.wrangler/

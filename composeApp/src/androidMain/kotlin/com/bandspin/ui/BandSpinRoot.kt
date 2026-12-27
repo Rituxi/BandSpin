@@ -51,6 +51,7 @@ import com.bandspin.relay.model.WearableSyncSchema
 import com.bandspin.relay.state.StateHistory
 import com.bandspin.relay.token.ConnectionTokenCodec
 import com.bandspin.relay.token.ParsedConnectionToken
+import com.bandspin.update.UpdateDialog
 import com.bettermifitness.sync.App
 import com.bettermifitness.sync.AutoSyncPlatform
 import com.bettermifitness.sync.AutoSyncSchedule
@@ -109,15 +110,6 @@ fun BandSpinRoot() {
     val scope = rememberCoroutineScope()
     val relayData = data ?: return
 
-    if (relayData.useLegacyUi) {
-        LegacyUiHostWithReturnPill(
-            onReturnToBandSpinUi = {
-                scope.launch { ledgerStore.setUseLegacyUi(false) }
-            },
-        )
-        return
-    }
-
     var previewMode by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var toastNonce by remember { mutableStateOf(0) }
@@ -141,7 +133,14 @@ fun BandSpinRoot() {
         colorScheme = colorScheme,
         colors = glassColors,
     ) {
-        if (previewMode) {
+        if (relayData.useLegacyUi) {
+            LegacyUiHostWithReturnPill(
+                onReturnToBandSpinUi = {
+                    scope.launch { ledgerStore.setUseLegacyUi(false) }
+                },
+            )
+            UpdateDialog()
+        } else if (previewMode) {
             BandSpinOfflinePreviewFlow(
                 onExitPreview = {
                     previewMode = false
@@ -601,6 +600,7 @@ private fun BandSpinLiveScaffold(
             BandSpinToastHost(message = ctx.toastMessage, modifier = Modifier.fillMaxWidth())
         }
 
+        UpdateDialog()
         LiveModalOverlays(
             vis = LiveOverlayVisibility(
                 showLogoutAlert = showLogoutAlert,

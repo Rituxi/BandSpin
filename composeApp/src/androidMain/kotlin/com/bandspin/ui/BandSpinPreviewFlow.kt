@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.bandspin.platform.SystemIntegrationHelper
 import com.bandspin.relay.token.ConnectionTokenCodec
+import com.bandspin.update.UpdateDialog
 import com.mifitness.miclient.auth.OtpChannel
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import kotlinx.coroutines.delay
@@ -185,6 +186,7 @@ internal fun BandSpinOfflinePreviewFlow(
             BandSpinToastHost(message = toastMessage, modifier = Modifier.fillMaxWidth())
         }
 
+        UpdateDialog()
         LogoutConfirmAlert(
             visible = showLogoutAlert,
             onDismiss = { showLogoutAlert = false },

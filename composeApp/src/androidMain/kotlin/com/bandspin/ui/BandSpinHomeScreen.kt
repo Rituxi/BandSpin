@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bandspin.update.UpdateViewModel
 import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
@@ -202,6 +204,7 @@ private fun HomeTopPullDownMenuBar(
     onSwitchToLegacyUi: () -> Unit,
     onRequestLogout: () -> Unit,
 ) {
+    val updates = viewModel<UpdateViewModel>()
     var moreMenuExpanded by remember { mutableStateOf(false) }
 
     Row(
@@ -214,7 +217,7 @@ private fun HomeTopPullDownMenuBar(
         GlasmioMenu(
             expanded = moreMenuExpanded,
             onExpandedChange = { moreMenuExpanded = it },
-            itemCount = 3,
+            itemCount = 4,
             separatorCount = 1,
             anchor = { openMenu ->
                 GlasmioIconButton(
@@ -256,6 +259,23 @@ private fun HomeTopPullDownMenuBar(
                             tint = BandSpinColors.LabelPrimary,
                         )
                     }
+                },
+            )
+            GlasmioMenuItem(
+                title = "检查更新",
+                onClick = {
+                    close()
+                    updates.check(manual = true)
+                },
+                backdrop = childBackdrop,
+                trailing = {
+                    SfIcon(
+                        systemName = "arrow.down",
+                        contentDescription = null,
+                        size = 18.dp,
+                        weight = FontWeight.Medium,
+                        tint = BandSpinColors.LabelPrimary,
+                    )
                 },
             )
             GlasmioMenuItem(

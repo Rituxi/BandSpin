@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bandspin.update.UpdateViewModel
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 
@@ -95,6 +97,7 @@ fun BandSpinLoginScreen(
     modifier: Modifier = Modifier,
 ) {
     val canSubmit = state.account.trim().isNotEmpty() && state.password.isNotEmpty()
+    val updates = viewModel<UpdateViewModel>()
 
     Column(
         modifier = modifier
@@ -105,7 +108,19 @@ fun BandSpinLoginScreen(
             .verticalScroll(rememberScrollState())
             .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 28.dp),
     ) {
-        Spacer(Modifier.height(46.dp))
+        Box(
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Text(
+                text = "检查更新",
+                style = BandSpinTypography.Callout,
+                color = BandSpinColors.Blue,
+                modifier = Modifier
+                    .clickable(enabled = !state.isLoading, role = Role.Button) { updates.check(manual = true) }
+                    .padding(horizontal = 4.dp, vertical = 12.dp),
+            )
+        }
 
         Box(
             modifier = Modifier
