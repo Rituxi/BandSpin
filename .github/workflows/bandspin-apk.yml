@@ -52,6 +52,7 @@ jobs:
             --build-cache --configuration-cache --stacktrace
           mkdir -p dist
           cp androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk dist/unsigned.apk
+          bash scripts/check-apk-shortcut.sh dist/unsigned.apk com.bandspin.sync
           cp androidApp/signing/bandspin.lineage dist/
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

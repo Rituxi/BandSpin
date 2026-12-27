@@ -1,5 +1,4 @@
 import com.android.build.api.artifact.SingleArtifact
-import com.android.build.api.variant.ResValue
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.GZIPInputStream
@@ -52,7 +51,6 @@ android {
 
     buildFeatures {
         compose = true
-        resValues = true
     }
 
     compileOptions {
@@ -330,11 +328,6 @@ androidComponents {
             output.versionName.set(name)
             output.versionCode.set(appVersionCode)
         }
-        variant.resValues.put(
-            variant.makeResValueKey("string", "bandspin_package"),
-            variant.applicationId.map { ResValue(it, "Launcher shortcut target") },
-        )
-
         val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
         val trimTask = tasks.register<TrimSfComposeAssetsTask>("trim${capName}SfComposeAssets")
         variant.artifacts.use(trimTask)
