@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.ResValue
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.GZIPInputStream
@@ -17,15 +18,14 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
-// Tag-driven releases: -PversionName=1.2.3 -PversionCode=1002003
-// or env VERSION_NAME / VERSION_CODE. Local defaults mirror the upcoming release.
-fun appVersionProp(name: String, envKey: String, default: String): String =
-    (findProperty(name) as String?)?.takeIf { it.isNotBlank() }
-        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
-        ?: default
+// Let packaging read each run's version without invalidating the entire configuration cache.
+fun appVersionProp(name: String, envKey: String, default: String) =
+    providers.gradleProperty(name).filter { it.isNotBlank() }
+        .orElse(providers.environmentVariable(envKey).filter { it.isNotBlank() })
+        .orElse(default)
 
-val appVersionName: String = appVersionProp("versionName", "VERSION_NAME", "1.3.2")
-val appVersionCode: Int = appVersionProp("versionCode", "VERSION_CODE", "1003002").toInt()
+val appVersionName = appVersionProp("versionName", "VERSION_NAME", "1.3.2")
+val appVersionCode = appVersionProp("versionCode", "VERSION_CODE", "1003002").map { it.toInt() }
 
 android {
     namespace = "com.bettermifitness.sync"
@@ -44,8 +44,6 @@ android {
         applicationId = "com.bandspin.sync"
         minSdk = 31
         targetSdk = 36
-        versionCode = appVersionCode
-        versionName = appVersionName
         ndk {
             // Real Android 12+ devices use ARM64/ARM32; drop x86 PC emulator .so bloat.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -54,6 +52,7 @@ android {
 
     buildFeatures {
         compose = true
+        resValues = true
     }
 
     compileOptions {
@@ -79,6 +78,14 @@ android {
         }
     }
     buildTypes {
+        // Install alongside the release. Only the isolated preview job signs this APK.
+        create("preview") {
+            applicationIdSuffix = ".preview"
+            matchingFallbacks += "release"
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -314,6 +321,16 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
 
 androidComponents {
     onVariants { variant ->
+        val name = if (variant.buildType == "preview") appVersionName.map { "$it-preview" } else appVersionName
+        variant.outputs.forEach { output ->
+            output.versionName.set(name)
+            output.versionCode.set(appVersionCode)
+        }
+        variant.resValues.put(
+            variant.makeResValueKey("string", "bandspin_package"),
+            variant.applicationId.map { ResValue(it, "Launcher shortcut target") },
+        )
+
         val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
         val trimTask = tasks.register<TrimSfComposeAssetsTask>("trim${capName}SfComposeAssets")
         variant.artifacts.use(trimTask)

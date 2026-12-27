@@ -1,0 +1,32 @@
+name: Prepare Android build
+description: Set up JDK 21, Gradle and the pinned Android SDK on Linux
+inputs:
+  cache-write:
+    description: Save Gradle state after this job
+    default: "false"
+  cache-key:
+    description: Configuration cache encryption key for trusted builds
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      with:
+        distribution: temurin
+        java-version: "21"
+    - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      with:
+        cache-read-only: ${{ inputs.cache-write != 'true' }}
+        cache-encryption-key: ${{ inputs.cache-key }}
+    - name: Check preinstalled Android SDK
+      id: sdk
+      shell: bash
+      run: |
+        if [[ -s "$ANDROID_HOME/platforms/android-37.2/android.jar" && -x "$ANDROID_HOME/build-tools/37.0.0/aapt2" ]]; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      if: steps.sdk.outputs.ready != 'true'
+      with:
+        packages: 'platforms;android-37.2 build-tools;37.0.0'
+        log-accepted-android-sdk-licenses: false

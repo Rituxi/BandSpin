@@ -14,6 +14,12 @@ class UpdateClientTest {
     """.trimIndent()
 
     @Test
+    fun stableUpdatesOnlyApplyToTheReleasePackage() {
+        assertTrue(supportsStableUpdates("com.bandspin.sync"))
+        assertFalse(supportsStableUpdates("com.bandspin.sync.preview"))
+    }
+
+    @Test
     fun dailyCheckIncludesExactBoundaryAndHandlesClockRollback() {
         assertFalse(checkDue(86_400_000, 1))
         assertTrue(checkDue(86_400_001, 1))

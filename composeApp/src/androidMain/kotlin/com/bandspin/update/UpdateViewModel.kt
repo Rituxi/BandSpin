@@ -26,6 +26,8 @@ internal sealed interface UpdateState {
 
 internal fun checkDue(now: Long, last: Long) = now - last !in 0L until 86_400_000L
 
+internal fun supportsStableUpdates(packageName: String) = packageName == "com.bandspin.sync"
+
 internal class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     private val preferences = app.getSharedPreferences("bandspin_updates", Context.MODE_PRIVATE)
     @Suppress("DEPRECATION")
@@ -47,6 +49,10 @@ internal class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     fun check(manual: Boolean) {
         if (current.value != UpdateState.Idle) return
+        if (!supportsStableUpdates(installed.packageName)) {
+            if (manual) current.value = UpdateState.Notice("当前为测试版 ${installed.versionName}，请从 GitHub Actions 下载新版测试包。")
+            return
+        }
         val now = System.currentTimeMillis()
         if (!manual && !checkDue(now, preferences.getLong("last", 0))) return
         preferences.edit { putLong("last", now) }
