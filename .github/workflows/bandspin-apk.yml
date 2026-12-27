@@ -82,7 +82,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Check preinstalled signing tools
+        id: tools
+        run: |
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          if [[ -x "$tools/apksigner" && -x "$tools/aapt" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        if: steps.tools.outputs.ready != 'true'
         with:
           packages: 'build-tools;37.0.0'
           log-accepted-android-sdk-licenses: false
