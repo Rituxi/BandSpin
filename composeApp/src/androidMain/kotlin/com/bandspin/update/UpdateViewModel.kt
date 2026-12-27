@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -62,6 +63,8 @@ internal class UpdateViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                // 取消后，阻塞中的 HTTP 请求仍可能以网络错误结束。
+                ensureActive()
                 if (manual) current.value = UpdateState.Notice("暂时无法检查更新，请稍后重试。")
             }
         }
@@ -79,6 +82,7 @@ internal class UpdateViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                ensureActive()
                 current.value = UpdateState.Notice("安装包下载或校验失败，请重新检查更新。")
             }
         }

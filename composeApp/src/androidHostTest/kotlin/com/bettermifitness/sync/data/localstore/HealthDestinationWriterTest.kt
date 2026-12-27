@@ -1,6 +1,10 @@
 package com.bettermifitness.sync.data.localstore
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.bandspin.di.bandSpinModule
+import com.bandspin.relay.ledger.DeliveryLedgerStore
+import com.bandspin.relay.ledger.PersistedRelayData
+import com.bandspin.relay.ledger.RelayLedgerBackend
 import com.bettermifitness.sync.data.api.ActiveCaloriesSample
 import com.bettermifitness.sync.data.api.BloodPressureSample
 import com.bettermifitness.sync.data.api.DistanceSample
@@ -16,22 +20,45 @@ import com.bettermifitness.sync.data.api.WeightMeasurement
 import com.bettermifitness.sync.data.api.WorkoutSession
 import com.bettermifitness.sync.data.api.WorkoutTimedSample
 import com.bettermifitness.sync.data.localstore.db.HealthRecordDatabase
-import com.bettermifitness.sync.health.HealthRecordDeleter
+import com.bettermifitness.sync.di.commonAppModule
+import com.bettermifitness.sync.di.platformModule
+import com.bettermifitness.sync.health.HealthAvailability
+import com.bettermifitness.sync.health.HealthPermissionRequester
 import com.bettermifitness.sync.health.HealthRecordRef
-import com.bettermifitness.sync.health.HealthSampleWriter
+import com.bettermifitness.sync.health.HealthStore
+import com.bettermifitness.sync.health.WeightCompositionField
 import com.bettermifitness.sync.sync.MetricKeys
 import com.bettermifitness.sync.sync.SyncMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 
 class HealthDestinationWriterTest {
 
     private val now = 1_800_000_000L
     private val t = 1_700_000_100L // inside a 5-minute HR window
 
-    private class FakeHealthWriter : HealthSampleWriter, HealthRecordDeleter {
+    private class FakeHealthWriter : HealthStore {
+        var available = true
+        var writeGranted = false
+        var permissionRequests = 0
+        override suspend fun isAvailable() = available
+        override suspend fun hasWritePermissions() = available && writeGranted
+        override suspend fun hasWeightReadPermissions() = false
+        override suspend fun requestPermissions() { permissionRequests++ }
+        override suspend fun availabilityHint(): String? = null
+        override fun healthServiceName() = "Test Health"
+        override fun openHealthService() = Unit
+        override fun supportedWeightCompositionFields() = emptySet<WeightCompositionField>()
+        override suspend fun readLatestWeight(): WeightMeasurement? = null
+
         var failNextWrite = false
         val heartRateWrites = mutableListOf<List<HeartRateSample>>()
         val stepsWrites = mutableListOf<List<StepsRecord>>()
@@ -107,25 +134,72 @@ class HealthDestinationWriterTest {
     }
 
     @Test
-    fun disabledDestinationKeepsLocalRecordsPendingUntilPermissionIsGranted() = runBlocking {
+    fun disabledDestinationKeepsLocalRecordsPendingUntilPermissionIsGranted() = runTest {
         withStore { store ->
             val fake = FakeHealthWriter()
-            var granted = false
-            val writer = HealthDestinationWriter(store, fake, fake) { granted }
-            store.upsert(
-                "account-a",
-                CloudRecordMapper.steps(
-                    listOf(StepsRecord(date = t.toString(), steps = 1200, endTime = t + 899)),
+            val ledger = DeliveryLedgerStore(object : RelayLedgerBackend {
+                override val stateFlow = MutableStateFlow(PersistedRelayData())
+                override suspend fun updateData(transform: (PersistedRelayData) -> PersistedRelayData) {
+                    stateFlow.value = transform(stateFlow.value)
+                }
+            }, backgroundScope)
+            val app = koinApplication {
+                modules(commonAppModule(), platformModule(), bandSpinModule(), module {
+                    single { store }
+                    single { ledger }
+                    single<HealthStore> { fake }
+                })
+            }
+            try {
+                val writer = app.koin.get<HealthDestinationWriter>()
+                val availability = app.koin.get<HealthAvailability>()
+                val permissions = app.koin.get<HealthPermissionRequester>()
+                fake.available = false
+                assertTrue(availability.isAvailable())
+                permissions.requestPermissions()
+                assertEquals(0, fake.permissionRequests)
+                val metrics = setOf(MetricKeys.STEPS)
+                fun steps(count: Int) = CloudRecordMapper.steps(
+                    listOf(StepsRecord(date = t.toString(), steps = count, endTime = t + 899)),
                     now, null, source = SyncMethod.MI_CLOUD,
-                ),
-            )
-            assertEquals(DestinationWriteResult(), writer.writePending("account-a", setOf("steps")))
-            assertEquals(1L, store.pendingCount("account-a"))
-            assertTrue(fake.stepsWrites.isEmpty())
-            granted = true
-            assertEquals(1, writer.writePending("account-a", setOf("steps")).written)
-            assertEquals(0L, store.pendingCount("account-a"))
-            assertEquals(1200, fake.stepsWrites.single().single().steps)
+                )
+                store.upsert("account-a", steps(1200))
+                assertEquals(DestinationWriteResult(), writer.writePending("account-a", metrics))
+                assertEquals(1L, store.pendingCount("account-a"))
+                assertTrue(fake.stepsWrites.isEmpty())
+
+                fake.available = true
+                fake.writeGranted = true
+                assertEquals(1, writer.writePending("account-a", metrics).written)
+                assertEquals(0L, store.pendingCount("account-a"))
+                assertEquals(0, writer.writePending("account-a", metrics).written)
+                assertEquals(1200, fake.stepsWrites.single().single().steps)
+
+                // 切换原版后撤销权限。修正记录不能提前删除旧副本或写入新值。
+                ledger.setUseLegacyUi(true)
+                ledger.snapshot.first { it?.useLegacyUi == true }
+                fake.available = false
+                assertFalse(availability.isAvailable())
+                fake.available = true
+                fake.writeGranted = false
+                store.upsert("account-a", steps(1150))
+                assertEquals(DestinationWriteResult(), writer.writePending("account-a", metrics))
+                assertTrue(fake.deletedRefs.isEmpty())
+                assertEquals(1, fake.stepsWrites.size)
+                assertEquals(1L, store.pendingCount("account-a"))
+                assertEquals(0, fake.permissionRequests)
+
+                permissions.requestPermissions()
+                assertEquals(1, fake.permissionRequests)
+                fake.writeGranted = true
+                assertEquals(1, writer.writePending("account-a", metrics).written)
+                assertEquals(0, writer.writePending("account-a", metrics).written)
+                assertEquals(1, fake.deletedRefs.size)
+                assertEquals(listOf(1200, 1150), fake.stepsWrites.map { it.single().steps })
+                assertEquals(0L, store.pendingCount("account-a"))
+            } finally {
+                app.close()
+            }
         }
     }
 

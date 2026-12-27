@@ -134,12 +134,13 @@ fun BandSpinRoot() {
         colors = glassColors,
     ) {
         if (relayData.useLegacyUi) {
-            LegacyUiHostWithReturnPill(
-                onReturnToBandSpinUi = {
-                    scope.launch { ledgerStore.setUseLegacyUi(false) }
-                },
-            )
-            UpdateDialog()
+            BandSpinScreenHost(BandSpinColors.PlainBackground) {
+                LegacyUiHostWithReturnPill(
+                    onReturnToBandSpinUi = {
+                        scope.launch { ledgerStore.setUseLegacyUi(false) }
+                    },
+                )
+            }
         } else if (previewMode) {
             BandSpinOfflinePreviewFlow(
                 onExitPreview = {
@@ -165,6 +166,15 @@ fun BandSpinRoot() {
                 },
             )
         }
+    }
+}
+
+/** 新版、原版和离线预览的更新弹窗都需要玻璃背景。 */
+@Composable
+internal fun BandSpinScreenHost(background: Color, content: @Composable () -> Unit) {
+    GlasmioBackdropHost(sampledColor = background, modifier = Modifier.fillMaxSize()) {
+        content()
+        UpdateDialog()
     }
 }
 
@@ -457,7 +467,7 @@ private fun BandSpinLiveScaffold(
         }
     }
 
-    GlasmioBackdropHost(sampledColor = ctx.bgColor, modifier = Modifier.fillMaxSize()) {
+    BandSpinScreenHost(ctx.bgColor) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             AnimatedContent(
                 targetState = ctx.activeScreen,
@@ -600,7 +610,6 @@ private fun BandSpinLiveScaffold(
             BandSpinToastHost(message = ctx.toastMessage, modifier = Modifier.fillMaxWidth())
         }
 
-        UpdateDialog()
         LiveModalOverlays(
             vis = LiveOverlayVisibility(
                 showLogoutAlert = showLogoutAlert,

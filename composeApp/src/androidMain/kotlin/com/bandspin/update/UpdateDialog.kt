@@ -4,13 +4,22 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
@@ -111,7 +120,19 @@ private fun UpdateAlert(
         visible = true,
         onDismissRequest = model::dismiss,
         title = title,
-        message = message,
+        // 保留弹窗原有的标题和正文字体，只让长说明滚动，避免挤掉操作按钮。
+        titleContent = {
+            Text(title)
+            val windowHeight = LocalWindowInfo.current.containerSize.height
+            Text(
+                text = message,
+                style = IosTypography.body,
+                color = LocalTextStyle.current.color,
+                modifier = Modifier
+                    .heightIn(max = with(LocalDensity.current) { windowHeight.toDp() / 2 })
+                    .verticalScroll(rememberScrollState()),
+            )
+        },
         buttonLayout = GlasmioAlertButtonLayout.SideBySide,
         buttons = buttons,
     )

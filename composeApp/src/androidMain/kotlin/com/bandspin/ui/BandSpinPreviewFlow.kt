@@ -17,9 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.bandspin.platform.SystemIntegrationHelper
 import com.bandspin.relay.token.ConnectionTokenCodec
-import com.bandspin.update.UpdateDialog
 import com.mifitness.miclient.auth.OtpChannel
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -71,7 +69,7 @@ internal fun BandSpinOfflinePreviewFlow(
         }
     }
 
-    GlasmioBackdropHost(sampledColor = bgColor, modifier = Modifier.fillMaxSize()) {
+    BandSpinScreenHost(bgColor) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Box(modifier = Modifier.widthIn(max = 520.dp).fillMaxSize()) {
                 when (screen) {
@@ -186,7 +184,6 @@ internal fun BandSpinOfflinePreviewFlow(
             BandSpinToastHost(message = toastMessage, modifier = Modifier.fillMaxWidth())
         }
 
-        UpdateDialog()
         LogoutConfirmAlert(
             visible = showLogoutAlert,
             onDismiss = { showLogoutAlert = false },

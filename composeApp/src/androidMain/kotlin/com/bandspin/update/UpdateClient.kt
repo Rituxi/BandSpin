@@ -27,7 +27,8 @@ internal data class Release(
     init {
         require(versionCode > 0 && size in 1..100_000_000L)
         require(sha256.matches(Regex("[a-f0-9]{64}")))
-        require(versionName.length in 1..48 && notes.length <= 400)
+        // 与发布脚本的 len(notes) 一致，表情符号等按 Unicode 码点计数。
+        require(versionName.length in 1..48 && notes.codePointCount(0, notes.length) <= 400)
     }
 }
 

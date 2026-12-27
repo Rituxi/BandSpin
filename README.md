@@ -33,7 +33,9 @@
 
 打开 BandSpin 时每天最多自动检查一次稳定版，也可在登录页右上角或同步首页右上角「…」中选择「检查更新」。检查时只读取公开版本信息，不发送小米账号、口令或健康记录。确认更新后才下载安装包。首次安装时，按系统提示允许 BandSpin 安装应用，返回后确认安装。
 
-应用内更新与 GitHub 的最新构建独立。维护者可在 [发布稳定版](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-stable.yml) 选择 `main`，填写已签名的 Release 标签和更新说明，运行一次即可。工作流校验签名和版本，将 APK 上传至坚果云并核对下载内容，最后更新 `latest.json`。只读入口的版本缓存为两分钟。
+应用内更新与 GitHub 的最新构建独立。维护者可在 [发布稳定版](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-stable.yml) 选择 `main`，填写已签名的 Release 标签和更新说明，运行一次即可。工作流校验签名和版本，将 APK 上传至坚果云并核对下载内容，最后更新 `latest.json`。
+
+[Cloudflare Worker `bandspin-updates`](updates/worker.mjs) 只向手机提供稳定版信息和对应的安装包，版本信息缓存两分钟。坚果云的 WebDAV 凭据留在发布工作流和 Worker 中。日常发布无需重新部署 Worker。
 
 Android 应用 ID 为 `com.bandspin.sync`，可与上游客户端独立安装。从 `1.3.2+5` 起，使用当前证书签名的版本支持覆盖升级。
 

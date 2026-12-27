@@ -31,6 +31,13 @@ class UpdateClientTest {
     }
 
     @Test
+    fun releaseNotesUseTheSameCharacterLimitAsThePublisher() {
+        val notes = "新".repeat(399) + "🌙"
+        assertEquals(notes, parseRelease(manifest.replace("修复", notes)).notes)
+        assertFails { parseRelease(manifest.replace("修复", notes + "新")) }
+    }
+
+    @Test
     fun validatesLengthAndDigestBeforeInstallation() {
         val release = parseRelease(manifest)
         val file = createTempFile().toFile()

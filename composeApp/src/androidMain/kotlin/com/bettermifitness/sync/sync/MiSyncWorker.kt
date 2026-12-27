@@ -1,16 +1,14 @@
 package com.bettermifitness.sync.sync
 
 import android.content.Context
-import com.bettermifitness.sync.diagnostics.AppLog
-import com.bettermifitness.sync.diagnostics.LogCategory
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.bandspin.di.bandSpinModule
+import com.bandspin.di.ensureBandSpinKoin
 import com.bettermifitness.sync.data.MiSessionManager
 import com.bettermifitness.sync.data.preferences.TokenStore
 import com.bettermifitness.sync.data.preferences.isManualSyncEpochCurrent
-import com.bettermifitness.sync.di.initKoin
-import org.koin.core.context.GlobalContext
+import com.bettermifitness.sync.diagnostics.AppLog
+import com.bettermifitness.sync.diagnostics.LogCategory
 import org.koin.mp.KoinPlatform
 
 /**
@@ -41,7 +39,7 @@ class MiSyncWorker(
             return Result.failure()
         }
         return try {
-            ensureKoin()
+            ensureBandSpinKoin(applicationContext)
             if (userInitiated) {
                 // Epoch guard (issue #71): manual work queued before a
                 // logout, or by a build without epochs, is a clean
@@ -103,7 +101,7 @@ class MiSyncWorker(
      */
     private suspend fun doSessionRefresh(): Result {
         return try {
-            ensureKoin()
+            ensureBandSpinKoin(applicationContext)
             val session = KoinPlatform.getKoin().get<MiSessionManager>()
             if (session.ensureActive()) {
                 session.refreshSessionIfStale()
@@ -113,14 +111,6 @@ class MiSyncWorker(
         } catch (e: Exception) {
             AppLog.warn(LogCategory.BACKGROUND, "background session refresh error", e)
             Result.success()
-        }
-    }
-
-    private fun ensureKoin() {
-        if (GlobalContext.getOrNull() == null) {
-            // Application should have started Koin; defensive for edge process starts.
-            com.bettermifitness.sync.di.provideAndroidContext(applicationContext)
-            initKoin(extraModules = listOf(bandSpinModule()))
         }
     }
 

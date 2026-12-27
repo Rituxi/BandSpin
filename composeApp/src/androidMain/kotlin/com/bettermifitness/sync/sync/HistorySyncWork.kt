@@ -9,8 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import com.bettermifitness.sync.diagnostics.AppLog
-import com.bettermifitness.sync.diagnostics.LogCategory
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
@@ -19,9 +17,11 @@ import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.bandspin.di.ensureBandSpinKoin
 import com.bettermifitness.sync.data.preferences.HistorySyncState
 import com.bettermifitness.sync.data.preferences.HistorySyncStatus
-import com.bettermifitness.sync.di.initKoin
+import com.bettermifitness.sync.diagnostics.AppLog
+import com.bettermifitness.sync.diagnostics.LogCategory
 import com.bettermifitness.sync.i18n.L10n
 import com.bettermifitness.sync.ui.components.historyPeriodLabel
 import kotlinx.coroutines.CancellationException
@@ -31,7 +31,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.koin.core.context.GlobalContext
 import org.koin.mp.KoinPlatform
 
 /**
@@ -230,7 +229,7 @@ class HistorySyncWorker(
         foregroundInfo(HistorySyncState(status = HistorySyncStatus.RUNNING))
 
     override suspend fun doWork(): Result {
-        ensureKoin()
+        ensureBandSpinKoin(applicationContext)
         val engine = KoinPlatform.getKoin().get<HistorySyncEngine>()
         var terminal: HistorySyncState? = null
         return try {
@@ -299,12 +298,4 @@ class HistorySyncWorker(
             ForegroundInfo(HistorySyncWork.NOTIFICATION_ID, notification)
         }
     }
-
-    private fun ensureKoin() {
-        if (GlobalContext.getOrNull() == null) {
-            com.bettermifitness.sync.di.provideAndroidContext(applicationContext)
-            initKoin()
-        }
-    }
-
 }
