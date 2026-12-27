@@ -320,6 +320,10 @@ abstract class TrimSfComposeAssetsTask : DefaultTask() {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("preview")) { variant ->
+        // Without R8 the uncompressed DEX alone is ~70 MB. Compress only the download for testers.
+        variant.packaging.dex.useLegacyPackaging.set(true)
+    }
     onVariants { variant ->
         val name = if (variant.buildType == "preview") appVersionName.map { "$it-preview" } else appVersionName
         variant.outputs.forEach { output ->

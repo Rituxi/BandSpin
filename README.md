@@ -49,8 +49,18 @@ Android 应用 ID 为 `com.bandspin.sync`，可与上游客户端独立安装。
 eb42967d6f68e7d833eaa6427a40a1226578d1e09430518daf590ddb33f6e3a1
 ```
 
+## Android 开发
+
+日常改动推送到 `dev` 后，[快速测试](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-preview.yml) 会同时打包和跑检查。也可以在这个页面选择 `dev` 或 `main`，点 **Run workflow** 重新打测试包。连续推送时只保留同一分支最新一次运行。
+
+登录 GitHub，打开对应的运行记录，下载 **BandSpin-Preview.apk**。安装包保留 7 天。`unsigned-preview` 是供签名使用的中间文件。下载前看一下对应的提交和「静态检查和单元测试」结果，打包和测试可能先后完成。
+
+手机上的「BandSpin 测试」使用独立包名 `com.bandspin.sync.preview` 和测试证书，可覆盖自己的旧版。它与正式版的登录、配对、本地记录相互独立，首次打开要重新登录。试界面时可以用离线预览。两版连接同一个外部账号或 Health Connect 时，避免同时开启自动同步。测试版不会下载安装稳定版。
+
+确认改动后再合入 `main`。[正式构建](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-apk.yml) 会重新检查、执行 R8 优化并独立签名，生成 GitHub Release。手机收到的稳定版仍需单独发布。仅修改文档不会触发这两条自动构建流程。
+
 ## 开发与许可
 
 BandSpin 基于 [Better Mi Fitness Sync](https://github.com/ilyasaftr/better-mi-fitness-sync) 独立维护，沿用 [MIT 许可](LICENSE)。小米协议、账号和本地记录库复用上游实现。BandSpin 的 [Android 界面与集成](composeApp/src/androidMain/kotlin/com/bandspin) 和 [日包处理](composeApp/src/commonMain/kotlin/com/bandspin/relay) 独立组织。本仓库当前仅发布 Android APK。
 
-构建使用 JDK 21、Android SDK 37 和仓库内的 Gradle Wrapper。[Android 工作流](.github/workflows/bandspin-apk.yml) 在发布前执行静态检查、单元测试和安装包校验。签名在独立环境完成，仓库只保存公开的证书轮换证明。
+构建使用 JDK 21、Android SDK 37.2、Build Tools 37.0.0 和仓库内的 Gradle Wrapper。GitHub Actions 在独立的 `android-preview` 和 `android-release` 环境中签名，构建任务只使用 Gradle 缓存加密密钥。仓库中的公开调试密钥不用于分发。

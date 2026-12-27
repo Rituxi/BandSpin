@@ -50,7 +50,9 @@ internal class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     fun check(manual: Boolean) {
         if (current.value != UpdateState.Idle) return
         if (!supportsStableUpdates(installed.packageName)) {
-            if (manual) current.value = UpdateState.Notice("当前为测试版 ${installed.versionName}，请从 GitHub Actions 下载新版测试包。")
+            if (manual) {
+                current.value = UpdateState.Notice("当前为测试版 ${installed.versionName}。请到 GitHub Actions 的「快速测试」下载更新。")
+            }
             return
         }
         val now = System.currentTimeMillis()

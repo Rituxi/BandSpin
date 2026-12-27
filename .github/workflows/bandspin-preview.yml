@@ -27,12 +27,14 @@ jobs:
         with:
           cache-write: "true"
           cache-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          # Skip the cleanup build on the path to signing. Keep test dependencies for the parallel job.
+          cache-cleanup: never
       - name: Assemble preview without R8
         run: |
           set -euo pipefail
           source scripts/resolve-version.sh
           export VERSION_NAME="$VERSION_NAME+$GITHUB_RUN_NUMBER" VERSION_CODE="$GITHUB_RUN_NUMBER"
-          ./gradlew :androidApp:assemblePreview --stacktrace
+          ./gradlew :androidApp:assemblePreview -x :androidApp:lintVitalPreview --stacktrace
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-preview
@@ -52,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/android-build
-      - run: ./gradlew detekt :miclient:androidTest :composeApp:testAndroidHostTest --stacktrace
+      - run: ./gradlew detekt :miclient:androidTest :composeApp:testAndroidHostTest :androidApp:lintVitalPreview --stacktrace
 
   sign:
     name: 签名并提供下载

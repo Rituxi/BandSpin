@@ -7,6 +7,9 @@ inputs:
   cache-key:
     description: Configuration cache encryption key for trusted builds
     default: ""
+  cache-cleanup:
+    description: When to prune unused Gradle dependencies before saving
+    default: on-success
 runs:
   using: composite
   steps:
@@ -18,6 +21,7 @@ runs:
       with:
         cache-read-only: ${{ inputs.cache-write != 'true' }}
         cache-encryption-key: ${{ inputs.cache-key }}
+        cache-cleanup: ${{ inputs.cache-cleanup }}
     - name: Check preinstalled Android SDK
       id: sdk
       shell: bash
