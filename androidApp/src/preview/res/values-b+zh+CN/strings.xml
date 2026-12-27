@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="bandspin_app_name">BandSpin 测试</string>
+    <string name="sync_now_shortcut_short">同步（测试）</string>
+    <string name="sync_now_shortcut_long">立即同步（测试版）</string>
     <string name="sync_now_tile">健康同步（测试）</string>
 </resources>

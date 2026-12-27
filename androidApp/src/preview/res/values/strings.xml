@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="bandspin_app_name">BandSpin Preview</string>
+    <string name="sync_now_shortcut_short">Sync (Preview)</string>
+    <string name="sync_now_shortcut_long">Sync now (Preview)</string>
     <string name="sync_now_tile">Health Sync (Preview)</string>
 </resources>

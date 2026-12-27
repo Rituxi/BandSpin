@@ -27,8 +27,8 @@ jobs:
         with:
           cache-write: "true"
           cache-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-          # Skip the cleanup build on the path to signing. Keep test dependencies for the parallel job.
-          cache-cleanup: never
+          # Prune old DEX and dependency entries periodically, outside most builds' critical path.
+          cache-cleanup: ${{ endsWith(github.run_number, '0') && 'on-success' || 'never' }}
       - name: Assemble preview without R8
         run: |
           set -euo pipefail
