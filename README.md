@@ -37,6 +37,8 @@
 
 [Cloudflare Worker `bandspin-updates`](updates/worker.mjs) 只向手机提供稳定版信息和对应的安装包，版本信息缓存两分钟。坚果云的 WebDAV 凭据留在发布工作流和 Worker 中。日常发布无需重新部署 Worker。
 
+2026-12-27 已在 `928889.xyz` 站点启用 `bandspin_updates_routes_v1`，仅保护 `bandspin.luro.928889.xyz`。WAF 为更新保留 `/latest.json`、`/BandSpin.apk` 和 `/BandSpin-*.apk` 的 GET、HEAD，Worker 仍只接受 GET 并核对已发布版本。更改文件名或路径时同步检查该规则，回退时只暂停这一条。
+
 Android 应用 ID 为 `com.bandspin.sync`，可与上游客户端独立安装。从 `1.3.2+5` 起，使用当前证书签名的版本支持覆盖升级。
 
 更早的测试版使用已公开并停用的密钥，不支持直接升级。卸载会清除本机登录状态和本地数据，请先确认需要保留的记录已在小米运动健康中保存。
