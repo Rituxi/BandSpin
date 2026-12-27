@@ -18,13 +18,13 @@ plugins {
 }
 
 // Let packaging read each run's version without invalidating the entire configuration cache.
-fun appVersionProp(name: String, envKey: String, default: String) =
+fun appVersionProp(name: String, envKey: String) =
     providers.gradleProperty(name).filter { it.isNotBlank() }
         .orElse(providers.environmentVariable(envKey).filter { it.isNotBlank() })
-        .orElse(default)
+        .orElse(providers.gradleProperty("bandspin.$name"))
 
-val appVersionName = appVersionProp("versionName", "VERSION_NAME", "1.3.2")
-val appVersionCode = appVersionProp("versionCode", "VERSION_CODE", "1003002").map { it.toInt() }
+val appVersionName = appVersionProp("versionName", "VERSION_NAME")
+val appVersionCode = appVersionProp("versionCode", "VERSION_CODE").map { it.toInt() }
 
 android {
     namespace = "com.bettermifitness.sync"

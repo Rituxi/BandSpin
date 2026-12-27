@@ -1,4 +1,4 @@
-name: BandSpin Android
+name: BandSpin · 正式构建
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    name: Test and build
+    name: 检查并构建正式包
     if: github.repository == 'Rituxi/BandSpin'
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -30,7 +30,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/android-build
         with:
-          cache-write: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
           cache-key: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.GRADLE_ENCRYPTION_KEY || '' }}
 
       - name: Resolve Android version
@@ -48,24 +47,24 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
-          ./gradlew detekt :miclient:androidTest :composeApp:testAndroidHostTest :androidApp:assembleRelease \
-            --build-cache --configuration-cache --stacktrace
+          ./gradlew checkAndroid :androidApp:assembleRelease --stacktrace
           mkdir -p dist
           cp androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk dist/unsigned.apk
           bash scripts/check-apk-shortcut.sh dist/unsigned.apk com.bandspin.sync
           cp androidApp/signing/bandspin.lineage dist/
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           name: unsigned-android
           path: dist/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
           overwrite: true
 
   release:
-    name: Sign and publish
+    name: 签名并发布到 GitHub
     needs: build
     if: github.repository == 'Rituxi/BandSpin' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     environment: android-release
@@ -95,9 +94,10 @@ jobs:
         with:
           packages: 'build-tools;37.0.0'
           log-accepted-android-sdk-licenses: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-android
+          digest-mismatch: error
 
       - name: Verify package and certificate lineage
         run: |

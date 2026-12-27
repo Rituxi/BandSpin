@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: GitHub Release 标签（如 v1.3.2+11）
+        description: 正式发布的 GitHub Release 标签（如 v1.3.2+16）
         required: true
       notes:
         description: 给用户看的更新说明（最多 400 字）
@@ -34,6 +34,12 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+([0-9]+)$ ]]
           code=$((10000000 + BASH_REMATCH[1]))
+          published=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            --jq '.isDraft == false and .isPrerelease == false')
+          if [[ "$published" != true ]]; then
+            echo "::error::草稿和预发布版本不能发布到手机稳定版"
+            exit 1
+          fi
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p BandSpin.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$tools/apksigner" verify --print-certs BandSpin.apk > cert.txt

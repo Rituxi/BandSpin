@@ -25,7 +25,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/android-build
         with:
-          cache-write: "true"
           cache-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
           # Prune old DEX and dependency entries periodically, outside most builds' critical path.
           cache-cleanup: ${{ endsWith(github.run_number, '0') && 'on-success' || 'never' }}
@@ -55,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/android-build
-      - run: ./gradlew detekt :miclient:androidTest :composeApp:testAndroidHostTest :androidApp:lintVitalPreview --stacktrace
+      - run: ./gradlew checkAndroid :androidApp:lintVitalPreview --stacktrace
 
   sign:
     name: 签名并提供下载

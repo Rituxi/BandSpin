@@ -1,11 +1,8 @@
 name: Prepare Android build
 description: Set up JDK 21, Gradle and the pinned Android SDK on Linux
 inputs:
-  cache-write:
-    description: Save Gradle state after this job
-    default: "false"
   cache-key:
-    description: Configuration cache encryption key for trusted builds
+    description: Gradle encryption key for trusted builds. Jobs without a key only read caches.
     default: ""
   cache-cleanup:
     description: When to prune unused Gradle dependencies before saving
@@ -19,7 +16,7 @@ runs:
         java-version: "21"
     - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
       with:
-        cache-read-only: ${{ inputs.cache-write != 'true' }}
+        cache-read-only: ${{ inputs.cache-key == '' }}
         cache-encryption-key: ${{ inputs.cache-key }}
         cache-cleanup: ${{ inputs.cache-cleanup }}
     - name: Check preinstalled Android SDK

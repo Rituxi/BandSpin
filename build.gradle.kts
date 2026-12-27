@@ -24,6 +24,12 @@ detekt {
     parallel = true
 }
 
+tasks.register("checkAndroid") {
+    group = "verification"
+    description = "Run Detekt and both Android host test suites."
+    dependsOn("detekt", ":miclient:androidTest", ":composeApp:testAndroidHostTest")
+}
+
 tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
     jvmTarget = "21"
     reports {

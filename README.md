@@ -33,7 +33,7 @@
 
 打开 BandSpin 时每天最多自动检查一次稳定版，也可在登录页右上角或同步首页右上角「…」中选择「检查更新」。检查时只读取公开版本信息，不发送小米账号、口令或健康记录。确认更新后才下载安装包。首次安装时，按系统提示允许 BandSpin 安装应用，返回后确认安装。
 
-应用内更新与 GitHub 的最新构建独立。维护者可在 [发布稳定版](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-stable.yml) 选择 `main`，填写已签名的 Release 标签和更新说明，运行一次即可。工作流校验签名和版本，将 APK 上传至坚果云并核对下载内容，最后更新 `latest.json`。
+应用内更新与 GitHub 的最新构建独立。维护者在 [发布稳定版](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-stable.yml) 选择 `main`，填写正式 Release 的标签和更新说明。工作流会拒绝草稿和预发布版本，校验签名和版本，将 APK 上传至坚果云并核对下载内容，最后更新 `latest.json`。
 
 [Cloudflare Worker `bandspin-updates`](updates/worker.mjs) 只向手机提供稳定版信息和对应的安装包，版本信息缓存两分钟。坚果云的 WebDAV 凭据留在发布工作流和 Worker 中。日常发布无需重新部署 Worker。
 
@@ -51,13 +51,17 @@ eb42967d6f68e7d833eaa6427a40a1226578d1e09430518daf590ddb33f6e3a1
 
 ## Android 开发
 
-日常改动推送到 `dev` 后，[快速测试](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-preview.yml) 会同时打包和跑检查。也可以在这个页面选择 `dev` 或 `main`，点 **Run workflow** 重新打测试包。连续推送时只保留同一分支最新一次运行。
+| 想做什么 | 怎么做 | 结果 |
+| --- | --- | --- |
+| 试新功能 | 推送到 `dev`，打开[快速测试](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-preview.yml) | 打包和检查并行，登录 GitHub 可下载 **BandSpin-Preview.apk**，保留 7 天 |
+| 生成正式包 | 确认检查通过后合入 `main`，查看[正式构建](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-apk.yml) | 重新检查、执行 R8 优化并独立签名，将 **BandSpin.apk** 发布到 GitHub |
+| 给手机推送更新 | 确认正式包可用后，手动[发布稳定版](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-stable.yml) | 手机下次检查更新时可发现新版本 |
 
-登录 GitHub，打开对应的运行记录，下载 **BandSpin-Preview.apk**。安装包保留 7 天。`unsigned-preview` 是供签名使用的中间文件。下载前看一下对应的提交和「静态检查和单元测试」结果，打包和测试可能先后完成。
+仅修改文档会跳过自动构建。连续推送到 `dev` 时只保留最新一次运行。需要重打测试包时，在「快速测试」选择 `dev` 或 `main`，点 **Run workflow**。下载前核对提交和「静态检查和单元测试」结果，`unsigned-preview` 是签名用的中间文件。
 
 手机上的「BandSpin 测试」使用独立包名 `com.bandspin.sync.preview` 和测试证书，可覆盖自己的旧版。它与正式版的登录、配对、本地记录相互独立，首次打开要重新登录。试界面时可以用离线预览。两版连接同一个外部账号或 Health Connect 时，避免同时开启自动同步。测试版不会下载安装稳定版。
 
-确认改动后再合入 `main`。[正式构建](https://github.com/Rituxi/BandSpin/actions/workflows/bandspin-apk.yml) 会重新检查、执行 R8 优化并独立签名，生成 GitHub Release。手机收到的稳定版仍需单独发布。仅修改文档不会触发这两条自动构建流程。
+维护构建时，两条流程共用根目录 [`checkAndroid` 任务](build.gradle.kts) 执行 Detekt 和两组单元测试，各自执行对应的 Android Lint。基础版本在 [`gradle.properties`](gradle.properties) 的 `bandspin.versionName` 修改。`bandspin.versionCode` 仅作本地默认值，GitHub 自动分配构建编号。
 
 ## 开发与许可
 
