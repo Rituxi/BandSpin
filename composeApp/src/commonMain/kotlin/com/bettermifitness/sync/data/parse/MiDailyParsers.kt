@@ -71,10 +71,9 @@ internal object MiDailyParsers {
     fun isNap(localWake: Long, duration: Long) =
         localWake.mod(DAY) / 3600 in 12L..21L && duration < 180L * 60
 
-    data class Stand(val count: Int, val target: Int? = null)
-    data class Goals(val steps: Int?, val kcal: Int?, val stand: Stand? = null)
+    data class Goals(val steps: Int?, val kcal: Int?, val standGoal: Int? = null)
 
-    fun standReport(value: JsonObject) = value.integer("count")?.takeIf { it in 0..24 }?.let { Stand(it) }
+    fun standCount(value: JsonObject) = value.integer("count")?.takeIf { it in 0..24 }
 
     fun goals(row: MiDailyRow, activity: MiDailyRow?): Goals? {
         if ((row.value["date_time"] as? JsonPrimitive)?.longOrNull != row.time) return null
@@ -83,15 +82,14 @@ internal object MiDailyParsers {
         fun target(item: JsonObject?) = item?.integer("target_value")?.takeIf { it in 1..10_000_000 }
         // The direct daily_fitness/goal row has stand_goal beside goal_items. Field 4 is minutes.
         val standItem = (row.value["stand_goal"] as? JsonObject)?.takeIf { it.integer("field") == 3 } ?: field(3)
-        val stand = standItem?.integer("achieved_value")?.takeIf { it in 0..24 }?.let {
-            Stand(it, target(standItem)?.takeIf { goal -> goal <= 24 })
-        }
+        // achieved_value can stay at zero while valid_stand.count already has activity.
+        val standGoal = target(standItem)?.takeIf { it <= 24 }
         val kcal = field(2)
         // Field 2 is the ring's calories. Require an independent match against that same
         // day's activity report, never total consumption, steps.calories or the current profile.
         val active = activity?.takeIf { it.time == row.time }?.value?.integer("calories")?.takeIf { it > 0 }
         val matchedKcal = target(kcal).takeIf { active != null && kcal?.integer("achieved_value") == active }
-        return Goals(target(field(1)), matchedKcal, stand)
+        return Goals(target(field(1)), matchedKcal, standGoal)
     }
 
     fun stressReport(value: JsonObject): Pair<Int, StressReport>? {

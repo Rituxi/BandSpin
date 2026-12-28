@@ -23,7 +23,7 @@ BandSpin 先把小米运动健康记录写入本机数据库，再按本地自�
 | 压力 | 原生均值、极值、四档时长，或有效压力点的统计 | `stressPts` 按分钟排序，每分钟保留最后一次有效采样，有原生等级时保留。 |
 | 睡眠 | 主睡眠、卧床时长、分期时长、小睡时长和次数 | `sleepStages` 归到醒来日，起止为 Unix 秒。0 未知，1 清醒，2 REM，3 浅睡，4 深睡。12:00 至 21:59 醒来且不足 3 小时的记录按小睡估算，标记 `nap`。 |
 | 血氧 | 当日均值、极值、样本数和主睡眠最低值 | `spo2Pts` 按本地分钟保存，同一分钟取最低值。主睡眠可跨午夜，睡眠最低值排除清醒、小睡和未知阶段。 |
-| 活动 | 步数、米、活动千卡、最大摄氧量、有效站立及当日目标 | `steps1h` 与 `kcal1h` 各 24 格，跨小时和跨日区间按时长分配。运动汇总补回上游已剔除的运动时段。 |
+| 活动 | 步数、米、活动千卡、最大摄氧量、活动次数及当日目标 | `steps1h` 与 `kcal1h` 各 24 格，跨小时和跨日区间按时长分配。运动汇总补回上游已剔除的运动时段。 |
 | 运动 | 每次运动的项目、时间、距离、心率区间及其他可用摘要 | 运动简报归开始日。关闭心率、步数、距离、热量或最大摄氧量后，简报也省略相应字段。日包不包含经纬度、GPS 路线或逐秒轨迹。 |
 | 其他 | 体温与皮温、体重和体成分、穿戴设备血压 | 体成分和血压保留各次测量。血压明确带 `domain = wearable`，与其他血压来源分开。 |
 
@@ -42,14 +42,14 @@ Android 通过原小米会话按本次同步窗口读取 [直连日报与采样]
 | `summary.sleep.score` → `sleepScore` | `daily_report/sleep.sleep_score`，整数 0 至 100。仅在有主睡眠的醒来日使用一份。日报带睡眠段时核对醒来日。常规原始行只取去重后保留的主睡眠来源，且醒来日唯一、分数无冲突时才补用。小睡不单独计分。 |
 | `summary.activity.stepsGoal` → `stepsGoal` | 同日 `daily_fitness/goal` 的 `goal_items` 中 field 1 的正整数目标，随实际步数提供。 |
 | `summary.activity.activeKcalGoal` → `activeKcalGoal` | 同表 field 2 的正整数目标，随活动千卡提供。仅当达成值与同日 `daily_report/calories.calories` 正值相符时使用。总消耗、基础代谢和 `getMe()` 当前目标不用于补历史。 |
-| `summary.activity.standCount, standGoal` → 同名 | [同日日报样例](https://github.com/Aaron-gx/mihealth-api/blob/05edd1308025795e124f8958b20f8408c41b1c82/API.md#L172-L184) 的独立 `stand_goal` 优先，field 3 的 `achieved_value` 为 0 至 24 次，`target_value` 为 1 至 24 次。无站立达成值时可用 `daily_report/valid_stand.count`，不补目标。0 次有效，不使用步数、久坐或 field 4 的分钟数。 |
+| `summary.activity.standCount, standGoal` → 同名 | [活动次数](https://github.com/Jenwein/mifit/blob/65c984f55eaba804824bc3720cdc80e85db7e891/src/mifit/domains/activity_daily.py#L1-L18) 取 `daily_report/valid_stand.count`，0 至 24 次，0 有效。[同日目标](https://github.com/Aaron-gx/mihealth-api/blob/05edd1308025795e124f8958b20f8408c41b1c82/API.md#L172-L184) 取 `daily_fitness/goal` 中 field 3 的 `target_value`，1 至 24 次，优先读取独立的 `stand_goal`。实际有活动时 `achieved_value` 仍可能为 0，不能用于填充次数。 |
 | `summary.stress.avgScore` → `stressAvg` | 优先采用 `daily_report/stress.avg_stress`，无日报时取有效分钟压力值的算术平均并四舍五入。压力值为 1 至 100 的整数，不根据心率推算。 |
 
-目标行要求 `date_time` 与 `time` 相同。站立随步数开关，有站立次数即可独立出现在活动摘要。压力可带 `minScore, maxScore`，`sampleCount` 为有样本的分钟数。原生 `stress_scale` 四档分别对应 `relaxMin, mildMin, moderateMin, severeMin`，保留 0 分钟。明细 `series.stressPts` 每项为 `{min, score, grade?}`。分钟 0 至 1439，原生等级 1 放松、2 轻度、3 中度、4 重度。不补等级、分布或日级分类。
+目标行要求 `date_time` 与 `time` 相同。活动次数随步数开关，按有起身活动的小时数统计，可独立出现在活动摘要。仅有目标时不生成次数，不从步数或活动时长推算。压力可带 `minScore, maxScore`，`sampleCount` 为有样本的分钟数。原生 `stress_scale` 四档分别对应 `relaxMin, mildMin, moderateMin, severeMin`，保留 0 分钟。明细 `series.stressPts` 每项为 `{min, score, grade?}`。分钟 0 至 1439，原生等级 1 放松、2 轻度、3 中度、4 重度。不补等级、分布或日级分类。
 
-压力明细读取 `stress` 的 `stress` 或 `stress_value`，仅在实际返回 `grade` 时保留。为避免直连首段数据缺失，查询向前多取一天并在本地过滤到原时间窗口。倒序翻页到达窗口下界即停止。压力行缺少对应测量字段时，不据此删除旧记录。目标接口临时不可用时，站立日报可更新次数并保留该日已确认的目标。完整响应确认缺失后才移除。
+压力明细读取 `stress` 的 `stress` 或 `stress_value`，仅在实际返回 `grade` 时保留。为避免直连首段数据缺失，查询向前多取一天并在本地过滤到原时间窗口。倒序翻页到达窗口下界即停止。压力行缺少对应测量字段时，不据此删除旧记录。目标接口临时不可用时，活动次数可更新并保留该日已确认的目标。活动次数读取中断或数值无效时保留上次确认的读数，完整响应确认缺失后才移除。
 
-本机 CSV 导出中，日报用自然日，压力点用 UTC 时刻和可用的时区偏移，同时保留原生等级、分档时长和站立目标。睡眠分数、步数和活动消耗目标只补充对应记录，单独存在时不触发历史补传提示。
+本机 CSV 导出中，日报用自然日，压力点用 UTC 时刻和可用的时区偏移，同时保留原生等级、分档时长和活动次数目标。睡眠分数、步数和活动消耗目标只补充对应记录，单独存在时不触发历史补传提示。
 
 ## State 连接与回执
 

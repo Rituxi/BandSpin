@@ -137,19 +137,13 @@ class MiDailySync(
                 }, confirmedGoals intersect kcal.confirmed)
             }
             if (DailyMetrics.STAND in selected) {
-                val stands = targets.mapNotNull { (time, goal) -> goal?.stand?.let { time to it } }.toMap(mutableMapOf())
-                // Only query valid_stand for a gap. A measured zero is already a complete day.
-                val fallback = if (stands.size < dates.size) {
-                    reports(MiDailyStream.STAND) { "count" in it.value }
-                } else Reports(emptyMap(), dates)
-                for (row in fallback.byDate.values) {
-                    if (row.time !in stands) MiDailyParsers.standReport(row.value)?.let { stands[row.time] = it }
-                }
-                // A count-only fallback can update a day during a goal outage. It cannot
-                // erase a confirmed target for that date, or borrow one from another date.
-                replace(DailyMetrics.STAND, stands.map { (time, stand) ->
-                    record(DailyMetrics.STAND, time, stand.count, payload(stand.target))
-                }, confirmedGoals intersect fallback.confirmed, preservePayloadDates = dates - confirmedGoals)
+                // Activity count comes from valid_stand. The goal row only supplies the target.
+                val activity = reports(MiDailyStream.STAND)
+                val counts = activity.byDate.mapValues { (_, row) -> MiDailyParsers.standCount(row.value) }
+                val confirmedCounts = activity.confirmed - counts.filterValues { it == null }.keys
+                replace(DailyMetrics.STAND, counts.mapNotNull { (time, count) ->
+                    count?.let { record(DailyMetrics.STAND, time, it, payload(targets[time]?.standGoal)) }
+                }, confirmedCounts intersect confirmedGoals, preservePayloadDates = dates - confirmedGoals)
             }
         }
         if (DailyMetrics.STRESS in selected) {

@@ -167,25 +167,26 @@ class MiDailyDataTest {
     }
 
     @Test
-    fun nativeStandIsIndependentOfStepsAndMinutesAndNeverUsesADefault() {
-        fun stand(json: String) = MiDailyParsers.goals(row("""{"date_time":$label,$json}"""), null)?.stand
+    fun activityCountAndTargetAreIndependentOfEachOtherAndOfActivityMinutes() {
+        fun target(json: String) = MiDailyParsers.goals(row("""{"date_time":$label,$json}"""), null)?.standGoal
         val zero = """"stand_goal":{"field":3,"achieved_value":0,"target_value":12}"""
         val items = """"goal_items":[{"field":2,"achieved_value":428,"target_value":600},
             {"field":1,"achieved_value":5478,"target_value":10000},{"field":4,"achieved_value":12,"target_value":30}]"""
-        assertEquals(MiDailyParsers.Stand(0, 12), stand("$items,$zero"))
-        assertEquals(MiDailyParsers.Stand(0, 12), stand(zero))
-        assertNull(stand(items))
-        assertNull(stand(""""stand_goal":{"field":4,"achieved_value":5,"target_value":12}"""))
-        assertNull(stand(""""stand_goal":{"field":3,"target_value":12}"""))
-        assertEquals(MiDailyParsers.Stand(24, 24), stand(""""goal_items":[{"field":3,"achieved_value":24,"target_value":24}]"""))
-        assertEquals(MiDailyParsers.Stand(0), MiDailyParsers.standReport(row("""{"count":0}""").value))
-        assertNull(MiDailyParsers.standReport(row("""{"active_duration":7,"duration":9}""").value))
+        assertEquals(12, target("$items,$zero"))
+        assertEquals(12, target(zero))
+        assertNull(target(items))
+        assertNull(target(""""stand_goal":{"field":4,"achieved_value":5,"target_value":12}"""))
+        assertEquals(12, target(""""stand_goal":{"field":3,"target_value":12}"""))
+        assertEquals(24, target(""""goal_items":[{"field":3,"achieved_value":24,"target_value":24}]"""))
+        assertEquals(0, MiDailyParsers.standCount(row("""{"count":0}""").value))
+        assertEquals(24, MiDailyParsers.standCount(row("""{"count":24}""").value))
+        assertNull(MiDailyParsers.standCount(row("""{"active_duration":7,"duration":9,"achieved_value":3}""").value))
         for (bad in listOf("25", "-1", "2.5", "null")) {
-            assertNull(stand(""""stand_goal":{"field":3,"achieved_value":$bad,"target_value":8}"""))
-            assertNull(MiDailyParsers.standReport(row("""{"count":$bad}""").value))
-            assertEquals(MiDailyParsers.Stand(3), stand(""""stand_goal":{"field":3,"achieved_value":3,"target_value":$bad}"""))
+            assertEquals(8, target(""""stand_goal":{"field":3,"achieved_value":$bad,"target_value":8}"""))
+            assertNull(MiDailyParsers.standCount(row("""{"count":$bad}""").value))
+            assertNull(target(""""stand_goal":{"field":3,"achieved_value":3,"target_value":$bad}"""))
         }
-        assertEquals(MiDailyParsers.Stand(3), stand(""""stand_goal":{"field":3,"achieved_value":3,"target_value":0}"""))
+        assertNull(target(""""stand_goal":{"field":3,"achieved_value":3,"target_value":0}"""))
     }
 
     @Test

@@ -1013,14 +1013,14 @@ class RelayIntegrationTest {
                     {"field":2,"target_value":425,"achieved_value":215}],
                     "stand_goal":{"field":3,"achieved_value":0,"target_value":12}}"""
                 MiDailyStream.CALORIES -> """{"calories":215}"""
+                MiDailyStream.STAND -> """{"count":0}"""
                 MiDailyStream.STRESS -> """{"avg_stress":43,"min_stress":8,"max_stress":96,
                     "stress_scale":{"relax":32,"mild":10,"moderate":3,"severe":0}}"""
-                else -> error("unexpected stream")
             }
             return listOf(miRow(label, value))
         }
         dailyRows(read = ::load)
-        assertEquals(MiDailyStream.entries.toSet() - MiDailyStream.STAND, called.toSet())
+        assertEquals(MiDailyStream.entries.toSet(), called.toSet())
         assertEquals(pendingBefore, local.pendingCount("a"))
         coordinator().afterSync("a", userInitiated = false)
         val next = uploads.last().batch.days.single()
@@ -1058,6 +1058,7 @@ class RelayIntegrationTest {
         called.clear()
         dailyRows(read = ::load)
         assertTrue(MiDailyStream.STRESS !in called && MiDailyStream.STRESS_POINTS !in called)
+        assertTrue(MiDailyStream.STAND !in called)
         coordinator().afterSync("a")
         val reduced = uploads.last().batch.days.single()
         assertNull(reduced.summary.stress)
@@ -1189,6 +1190,45 @@ class RelayIntegrationTest {
     }
 
     @Test
+    fun activityCountFollowsTheReportEvenWhenTheGoalStillSaysZero() = exercise {
+        enabledMetrics.value = setOf(MetricKeys.STEPS)
+        server = server.copy(policy = server.policy.copy(metrics = setOf("stress")))
+        connect()
+        val label = DAY + 28800
+        val original = account()
+        onExchange = { error("must not re-pair") }
+        fun count(value: Int) = listOf(miRow(label, """{"count":$value}"""))
+        suspend fun sync(report: List<MiDailyRow>?, achieved: Int = 0) {
+            dailyRows { stream, _, _ ->
+                when (stream) {
+                    MiDailyStream.GOALS -> listOf(miRow(label,
+                        """{"date_time":$label,"stand_goal":{"field":3,"achieved_value":$achieved,"target_value":12}}"""))
+                    MiDailyStream.STAND -> report
+                    else -> error("disabled source")
+                }
+            }
+            relay.afterSync("a")
+        }
+        sync(emptyList())
+        assertTrue(uploads.isEmpty(), "A target alone cannot create an activity reading")
+        sync(count(0))
+        assertEquals(0, uploads.single().batch.days.single().summary.activity?.standCount)
+        sync(count(3))
+        val updated = uploads.last().batch.days.single().summary.activity
+        assertEquals(3, updated?.standCount)
+        assertEquals(12, updated?.standGoal)
+        assertEquals(original.revision, account().revision)
+        sync(null)
+        sync(count(25))
+        sync(count(3))
+        assertEquals(listOf(1L, 2L), uploads.map { it.sequence })
+        assertEquals(3, relay.latestPacketForCopy("a")?.summary?.activity?.standCount)
+        sync(count(0), achieved = 3)
+        assertEquals(0, uploads.last().batch.days.single().summary.activity?.standCount)
+        assertEquals(3, uploads.size)
+    }
+
+    @Test
     fun standaloneStandReportWorksWithoutStepSamplesAndDoesNotBorrowTheProfileTarget() = exercise {
         enabledMetrics.value = setOf(MetricKeys.STEPS)
         server = server.copy(policy = server.policy.copy(metrics = setOf("stress")))
@@ -1220,12 +1260,11 @@ class RelayIntegrationTest {
         connect()
         val label = DAY + 28800
         val first = label - 2 * 86400
-        fun stand(day: Long, count: Int) =
-            miRow(day, """{"date_time":$day,"stand_goal":{"field":3,"achieved_value":$count,"target_value":8}}""")
+        fun stand(day: Long, count: Int) = miRow(day, """{"count":$count}""")
         fun stress(day: Long, score: Int) = miRow(day, """{"avg_stress":$score}""")
         dailyRows(DAY - 2 * 86400, days = 3) { stream, _, _ ->
             when (stream) {
-                MiDailyStream.GOALS -> listOf(stand(first, 2), stand(first + 86400, 4))
+                MiDailyStream.STAND -> listOf(stand(first, 2), stand(first + 86400, 4))
                 MiDailyStream.STRESS -> listOf(stress(first, 32), stress(first + 86400, 44))
                 else -> emptyList()
             }
@@ -1235,7 +1274,7 @@ class RelayIntegrationTest {
         assertEquals(2, prior.size)
         dailyRows(DAY - 2 * 86400, days = 3) { stream, _, _ ->
             when (stream) {
-                MiDailyStream.GOALS -> listOf(stand(first, 5), stand(first, 6), stand(label, 0), stand(label, 0))
+                MiDailyStream.STAND -> listOf(stand(first, 5), stand(first, 6), stand(label, 0), stand(label, 0))
                 MiDailyStream.STRESS -> listOf(stress(first, 51), stress(first, 52), stress(label, 37))
                 else -> emptyList()
             }
@@ -1277,9 +1316,11 @@ class RelayIntegrationTest {
     fun aTemporaryGoalOutageDoesNotEraseTheSameDaysConfirmedStandTarget() = exercise {
         val label = DAY + 28800
         dailyRows { stream, _, _ ->
-            if (stream == MiDailyStream.GOALS) listOf(
-                miRow(label, """{"date_time":$label,"stand_goal":{"field":3,"achieved_value":0,"target_value":12}}"""),
-            ) else null
+            when (stream) {
+                MiDailyStream.GOALS -> listOf(miRow(label, """{"date_time":$label,"stand_goal":{"field":3,"target_value":12}}"""))
+                MiDailyStream.STAND -> listOf(miRow(label, """{"count":0}"""))
+                else -> null
+            }
         }
         assertEquals(12, relay.latestPacketForCopy("a")?.summary?.activity?.standGoal)
         dailyRows { stream, _, _ ->
