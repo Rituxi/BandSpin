@@ -26,7 +26,7 @@ class StateDelivery(
             if (reply is StateReply.Failure) return reply.pairingMessage()
             reply as StateReply.Success
             if (!current()) return SESSION_CHANGED
-            val progress = StateProgress(reply.checkpoint)
+            val progress = StateProgress(reply.checkpoint, capabilitiesCheckedAt = now())
             val accepted = withContext(NonCancellable) {
                 secrets.put(progress.secretName, requireNotNull(reply.writer))
                 val saved = current() && ledger.updateIfCurrent(accountId, old.revision) {
@@ -44,6 +44,22 @@ class StateDelivery(
         }
         old.state?.let { secrets.remove(it.secretName) }
         return null
+    }
+
+    /** Old installations have a persisted v1 receipt. Learn new capabilities without re-pairing. */
+    internal suspend fun checkCapabilities(
+        id: String,
+        account: AccountRelay,
+        enabled: Set<String>,
+        current: suspend () -> Boolean,
+    ): AccountRelay {
+        val progress = account.state ?: return account
+        val checkpoint = progress.checkpoint
+        if (account.requiresReconnect || now() < progress.retryAt) return account
+        if (checkpoint.policy.supportsDailyReports || now() - progress.capabilitiesCheckedAt < 86_400L) return account
+        if (checkpoint.dailyMetrics(checkpoint.allowedMetrics(enabled)).isEmpty()) return account
+        refresh(id, account, progress, current, probe = true)
+        return ledger.currentData().account(id)
     }
 
     /** True requests one fresh SQLite scan after a successful conflict recovery. */
@@ -91,6 +107,11 @@ class StateDelivery(
                 if (reply.status == 409 && reply.code in CONFLICTS && allowRecovery && reply.retryAfter == null) {
                     return refresh(id, account, progress, current)
                 }
+                // A rolled-back v1 service rejects unknown fields or groups. Confirm this with
+                // the same writer before rebuilding once, without masking a real permission error.
+                if (allowRecovery && reply.code in DAILY_REJECTIONS && batch.any { it.hasDailyReports() }) {
+                    return refresh(id, account, progress, current, rejection = reply)
+                }
                 fail(id, account, progress, reply)
                 break
             }
@@ -102,6 +123,7 @@ class StateDelivery(
             val events = batch.associate { it.date to it.events() }.filterValues { it.isNotEmpty() }
             val removed = batch.filter { it.packet == null }.map { it.date }.toSet()
             progress = progress.refreshed(next).copy(
+                capabilitiesCheckedAt = now(),
                 events = progress.events - hashes.keys + events,
                 sentMetrics = progress.sentMetrics - removed,
                 splitDates = progress.splitDates - hashes.keys,
@@ -116,6 +138,7 @@ class StateDelivery(
                 )
             }
             if (!acknowledged) break
+            if (next.policy.supportsDailyReports != account.state.checkpoint.policy.supportsDailyReports) return allowRecovery
             remaining = remaining.filterNot { it.date in hashes }
         }
         return false
@@ -126,6 +149,8 @@ class StateDelivery(
         account: AccountRelay,
         progress: StateProgress,
         current: suspend () -> Boolean,
+        probe: Boolean = false,
+        rejection: StateReply.Failure? = null,
     ): Boolean {
         val writer = secrets.get(progress.secretName)
         if (writer == null) {
@@ -136,7 +161,7 @@ class StateDelivery(
         val reply = api.status(writer)
         if (!current()) return false
         if (reply is StateReply.Failure) {
-            fail(id, account, progress.copy(refreshRequired = true), reply)
+            fail(id, account, progress.copy(refreshRequired = !probe || progress.refreshRequired), reply)
             return false
         }
         val next = (reply as StateReply.Success).checkpoint
@@ -144,8 +169,16 @@ class StateDelivery(
             stop(id, account, "连接已更换，请重新连接")
             return false
         }
+        if (rejection != null && next.policy.supportsDailyReports) {
+            fail(id, account, progress, rejection)
+            return false
+        }
         val updated = ledger.updateIfCurrent(id, account.revision) {
-            val checkpoint = progress.refreshed(next)
+            val checkpoint = progress.refreshed(next).copy(
+                capabilitiesCheckedAt = now(),
+                // A capability probe does not acknowledge an outstanding batch.
+                attempt = if (probe && next.lastSequence <= progress.issued) progress.attempt else emptyMap(),
+            )
             it.copy(
                 state = if (next.policy.enabled) checkpoint else checkpoint.copy(retryAt = now() + 3600),
                 lastRelayError = if (next.policy.enabled) null else "云端已暂停上传",
@@ -223,5 +256,6 @@ class StateDelivery(
         const val INVALID_DAY = "部分日期无法上传"
         const val SESSION_CHANGED = "账号已切换，请重新连接"
         val CONFLICTS = setOf("STALE_BATCH", "SEQUENCE_CONFLICT", "BEFORE_RESET", "STATE_CHANGED")
+        private val DAILY_REJECTIONS = setOf("INVALID_DAY", "METRIC_NOT_GRANTED")
     }
 }

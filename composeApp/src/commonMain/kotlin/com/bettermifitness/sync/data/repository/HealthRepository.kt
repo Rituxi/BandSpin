@@ -68,6 +68,7 @@ class HealthRepository(
     private val localStore: LocalHealthRecordStore,
     private val ingestor: CloudIngestor,
     private val destinationWriter: HealthDestinationWriter,
+    private val dailySync: MiDailySync? = null,
 ) : HealthSyncRunner {
     override val syncProgress: StateFlow<SyncProgress>
         field = MutableStateFlow(SyncProgress())
@@ -103,6 +104,7 @@ class HealthRepository(
     private val historyProbe = HistoryProbe(
         apiProvider = { session.api },
         fetchSemaphore = fetchSemaphore,
+        dailyReports = dailySync != null,
     )
 
     // Internal single-flight guard for direct callers. The coordinator
@@ -254,6 +256,7 @@ class HealthRepository(
         // Failure/refresh state is fresh with the run; only the shared
         // progress observable resets here, after binding and capture.
         syncProgress.value = SyncProgress()
+        var dailyRecords = 0
 
         supervisorScope {
             val resting = if ("resting_heart_rate" in enabled) {
@@ -385,6 +388,22 @@ class HealthRepository(
             hrRows?.await()
             hrManualRows?.await()
             hrManualLatest?.await()
+            if (dailySync != null && run.source == SyncMethod.MI_CLOUD && run.isSessionCurrent &&
+                run.failures.snapshot().retryableFlags.isEmpty()
+            ) {
+                val sleepEntries = if ("sleep" in enabled) sleepRows!!.get() else emptyList()
+                try {
+                    dailyRecords = run.authRetry.execute {
+                        fetchSemaphore.withPermit { dailySync.sync(run, from, to, enabled, sleepEntries) }
+                    }
+                } catch (e: SessionChangedDuringSyncException) {
+                    // The session fence below also suppresses the relay.
+                } catch (e: MiApiException) {
+                    // Keep successful legacy streams, but let history respect the same Mi limit.
+                    if (e is MiApiException.RateLimited) run.failures.recordFailure(e)
+                    AppLog.warn(LogCategory.SYNC, "Daily reports unavailable: ${e::class.simpleName}")
+                }
+            }
         }
 
         if (context != null) {
@@ -431,7 +450,8 @@ class HealthRepository(
                     "written=${context.written} failed=${context.failed}",
             )
         }
-        return result
+        // A history period containing only native records must not count as an empty period.
+        return if (dailyRecords == 0) result else result.copy(totalRecords = result.totalRecords + dailyRecords)
     }
 
     /**

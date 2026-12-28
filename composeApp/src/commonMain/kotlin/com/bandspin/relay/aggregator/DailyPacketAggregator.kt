@@ -10,11 +10,14 @@ import com.bandspin.relay.model.HeartSummary
 import com.bandspin.relay.model.OxygenSummary
 import com.bandspin.relay.model.SleepStageSpan
 import com.bandspin.relay.model.Spo2Point
+import com.bandspin.relay.model.StressPoint
+import com.bandspin.relay.model.StressSummary
 import com.bandspin.relay.model.TemperatureSummary
 import com.bandspin.relay.model.WorkoutBrief
 import com.bandspin.relay.util.LocalCalendarMath
 import com.bettermifitness.sync.data.api.WorkoutSession
 import com.bettermifitness.sync.data.localstore.CloudRecordMapper
+import com.bettermifitness.sync.data.localstore.DailyMetrics
 import com.bettermifitness.sync.data.localstore.LocalHealthRecord
 import com.bettermifitness.sync.data.localstore.LocalHealthRecordStore
 import com.bettermifitness.sync.data.time.resolveOffsetSecondsFromMiUnits
@@ -31,7 +34,8 @@ import kotlin.math.roundToInt
  */
 object DailyPacketAggregator {
 
-    val ALL_STORE_METRICS = MetricKeys.ALL.flatMap(CloudRecordMapper::familyMetrics).distinct()
+    private val allMetrics = MetricKeys.ALL + DailyMetrics.forEnabled(MetricKeys.ALL)
+    val ALL_STORE_METRICS = allMetrics.flatMap(CloudRecordMapper::familyMetrics).distinct()
 
     private const val QUERY_BACKWARD_MARGIN_SEC: Long = 48L * 3_600L
     private const val QUERY_FORWARD_MARGIN_SEC: Long = 24L * 3_600L
@@ -46,7 +50,7 @@ object DailyPacketAggregator {
         fromDateInclusive: String,
         toDateInclusive: String,
         fallbackTzOffsetMin: Int,
-        enabledMetrics: Set<String> = MetricKeys.ALL,
+        enabledMetrics: Set<String> = allMetrics,
     ): List<DailyPacket> {
         val fromDay = LocalCalendarMath.parseIsoDateToEpochDay(fromDateInclusive) ?: return emptyList()
         val toDay = LocalCalendarMath.parseIsoDateToEpochDay(toDateInclusive) ?: return emptyList()
@@ -87,7 +91,7 @@ object DailyPacketAggregator {
         fromDateInclusive: String? = null,
         toDateInclusive: String? = null,
         fallbackTzOffsetMin: Int = 480,
-        enabledMetrics: Set<String> = MetricKeys.ALL,
+        enabledMetrics: Set<String> = allMetrics,
     ): List<DailyPacket> {
         if (records.isEmpty()) return emptyList()
         val fallbackOffsetSec = fallbackTzOffsetMin * LocalCalendarMath.SECONDS_PER_MINUTE
@@ -101,6 +105,18 @@ object DailyPacketAggregator {
 
         val byFamily = records.groupBy { CloudRecordMapper.familyOf(it.metric) }.filterKeys { it in enabledMetrics }
 
+        // Process calendar labels first. A real measurement's timezone takes precedence.
+        for (metric in DailyMetrics.forEnabled(enabledMetrics)) {
+            for (record in byFamily[metric].orEmpty()) {
+                val offset = if (metric == DailyMetrics.STRESS) {
+                    resolveOffsetSecondsFromMiUnits(record.timezoneQuarterHours, fallbackOffsetSec)
+                } else fallbackOffsetSec
+                val date = LocalCalendarMath.epochSecondsToLocalDate(
+                    record.timestampSeconds, if (metric == DailyMetrics.STRESS) offset else 0,
+                )
+                bucketFor(date, offset, record.observedAtSeconds).addDailyRecord(record, offset)
+            }
+        }
         ingestWorkouts(byFamily[MetricKeys.WORKOUTS].orEmpty(), fallbackOffsetSec, enabledMetrics, ::bucketFor)
         ingestSleep(byFamily[MetricKeys.SLEEP].orEmpty(), fallbackOffsetSec, MetricKeys.HRV in enabledMetrics, ::bucketFor)
         ingestHeartAndHrv(
@@ -465,6 +481,13 @@ object DailyPacketAggregator {
         var maxObservedAtSec: Long = 0L
 
         val sleepSessions = ArrayList<AttributedSleep>()
+        private var sleepScore: Int? = null
+        private var stepsGoal: Int? = null
+        private var kcalGoal: Int? = null
+        private var standCount: Int? = null
+        private var standGoal: Int? = null
+        private var stressReport: StressSummary? = null
+        private val stressSamples = mutableMapOf<Int, LocalHealthRecord>()
         private val hrByEpochMinute = HashMap<Long, HeartMinute>()
         private var minBpm = Int.MAX_VALUE
         private var maxBpm = Int.MIN_VALUE
@@ -491,6 +514,33 @@ object DailyPacketAggregator {
             tzOffsetMin = newTzOffsetMin
             if (observedAtSec > maxObservedAtSec) {
                 maxObservedAtSec = observedAtSec
+            }
+        }
+
+        fun addDailyRecord(record: LocalHealthRecord, offset: Int) {
+            val value = record.value?.toInt() ?: return
+            if (record.value != value.toDouble()) return
+            when (record.metric) {
+                DailyMetrics.SLEEP_SCORE -> sleepScore = value.takeIf { it in 0..100 }
+                DailyMetrics.STEPS_GOAL -> stepsGoal = value.takeIf { it > 0 }
+                DailyMetrics.KCAL_GOAL -> kcalGoal = value.takeIf { it > 0 }
+                DailyMetrics.STAND -> if (value in 0..24) {
+                    standCount = value
+                    standGoal = DailyMetrics.optionalInt(record, 1..24)
+                }
+                DailyMetrics.STRESS_REPORT -> if (value in 1..100) {
+                    val extra = DailyMetrics.report(record)
+                    stressReport = StressSummary(
+                        value, extra?.min, extra?.max, relaxMin = extra?.relax, mildMin = extra?.mild,
+                        moderateMin = extra?.moderate, severeMin = extra?.severe,
+                    )
+                }
+                DailyMetrics.STRESS -> if (value in 1..100) {
+                    val minute = LocalCalendarMath.localMinuteOfDay(record.timestampSeconds, offset)
+                    if (record.timestampSeconds > (stressSamples[minute]?.timestampSeconds ?: 0)) {
+                        stressSamples[minute] = record
+                    }
+                }
             }
         }
 
@@ -524,6 +574,9 @@ object DailyPacketAggregator {
             val oxygenSummary = buildOxygenSummary(sleep.stages, oxygen)
             val activitySummary = buildActivitySummary()
             val temperatureSummary = buildTemperatureSummary()
+            val stressPoints = stressSamples.map { (min, sample) ->
+                StressPoint(min, requireNotNull(sample.value).toInt(), DailyMetrics.optionalInt(sample, 1..4))
+            }.sortedBy { it.min }
 
             val spo2Points = spo2Samples
                 .groupBy { it.minOfDay }
@@ -538,9 +591,10 @@ object DailyPacketAggregator {
                 tzOffsetMin = tzOffsetMin,
                 updatedAt = maxObservedAtSec,
                 summary = DailySummary(
-                    sleep = sleep.summary,
+                    sleep = sleep.summary?.let { if (it.wakeTimeSec != null) it.copy(score = sleepScore) else it },
                     heart = heartSummary,
                     oxygen = oxygenSummary,
+                    stress = buildStressSummary(stressPoints),
                     activity = activitySummary,
                     temperature = temperatureSummary,
                     workouts = workouts.sortedBy { it.startSec },
@@ -550,12 +604,23 @@ object DailyPacketAggregator {
                 series = DailySeries(
                     hr5m = heartRateCurve(),
                     spo2Pts = spo2Points,
+                    stressPts = stressPoints,
                     steps1h = steps1hList,
                     kcal1h = kcal1hList,
                     sleepStages = sleep.stages,
                 ),
             )
             return packet.takeIf { it.hasAnyData() }
+        }
+
+        private fun buildStressSummary(points: List<StressPoint>): StressSummary? {
+            if (points.isEmpty()) return stressReport
+            return stressReport?.copy(sampleCount = points.size) ?: StressSummary(
+                avgScore = points.map { it.score }.average().roundToInt(),
+                minScore = points.minOf { it.score },
+                maxScore = points.maxOf { it.score },
+                sampleCount = points.size,
+            )
         }
 
         private fun buildHeartSummary(sleep: DaySleep): HeartSummary? {
@@ -607,12 +672,16 @@ object DailyPacketAggregator {
             val steps = stepsByHour.sum().takeIf { it > 0.0 }?.roundToInt()
             val distM = distanceMetersTotal.takeIf { it > 0.0 }?.roundToInt()
             val kcal = kcalByHour.sum().takeIf { it > 0.0 }?.roundToInt()
-            if (steps == null && distM == null && kcal == null && vo2Max == null) return null
+            if (steps == null && distM == null && kcal == null && vo2Max == null && standCount == null) return null
             return ActivitySummary(
                 steps = steps,
                 distanceM = distM,
                 activeKcal = kcal,
                 vo2Max = vo2Max,
+                stepsGoal = stepsGoal.takeIf { steps != null },
+                activeKcalGoal = kcalGoal.takeIf { kcal != null },
+                standCount = standCount,
+                standGoal = standGoal,
             )
         }
 

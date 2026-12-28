@@ -124,6 +124,7 @@ fun commonAppModule(): Module = module {
             localStore = get(),
             ingestor = get(),
             destinationWriter = get(),
+            dailySync = getOrNull(),
         )
     }
     single<HealthSyncRunner> { get<HealthRepository>() }

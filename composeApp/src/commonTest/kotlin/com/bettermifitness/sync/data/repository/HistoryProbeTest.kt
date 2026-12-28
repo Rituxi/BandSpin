@@ -11,11 +11,24 @@ import kotlinx.coroutines.sync.Semaphore
  */
 class HistoryProbeTest {
 
-    private fun specs(enabled: Set<String>) = HistoryProbe(
+    private fun specs(enabled: Set<String>, dailyReports: Boolean = false) = HistoryProbe(
         apiProvider = { throw AssertionError("spec mapping must not fetch") },
         fetchSemaphore = Semaphore(3),
+        dailyReports = dailyReports,
     ).specs(enabled, endEpochSeconds = 1_700_000_000)
         .map { it.key to it.optional }
+
+    @Test
+    fun nativeMeasurementsOnlyExtendTheirEnabledHistoryKeys() {
+        assertEquals(
+            listOf("stress" to true, "valid_stand" to true),
+            specs(setOf("heart_rate", "steps"), dailyReports = true).filter { it.second },
+        )
+        assertEquals(
+            listOf("steps" to false, "resting_heart_rate" to false),
+            specs(setOf("distance", "resting_heart_rate"), dailyReports = true),
+        )
+    }
 
     @Test
     fun emptyEnabled_probesNothing() {

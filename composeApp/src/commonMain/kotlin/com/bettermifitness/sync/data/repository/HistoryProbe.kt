@@ -1,6 +1,7 @@
 package com.bettermifitness.sync.data.repository
 
 import com.bettermifitness.sync.data.api.MiDirectApi
+import com.bettermifitness.sync.data.api.MiDailyStream
 import com.bettermifitness.sync.diagnostics.AppLog
 import com.bettermifitness.sync.diagnostics.LogCategory
 import com.bettermifitness.sync.data.parse.MiFitnessParsers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.sync.withPermit
 internal class HistoryProbe(
     private val apiProvider: () -> MiDirectApi,
     private val fetchSemaphore: Semaphore,
+    private val dailyReports: Boolean = false,
 ) {
     /**
      * Older-data probe for entire-history backfill. Keys mirror what
@@ -92,6 +94,16 @@ internal class HistoryProbe(
         if ("workouts" in enabled) {
             probes += Spec("sport_records", optional = false) {
                 apiProvider().hasSportRecordsBefore(endEpochSeconds)
+            }
+        }
+        if (dailyReports) {
+            // Only check for actual older measurements. A configured goal alone does not imply activity.
+            val optional = buildList {
+                if ("heart_rate" in enabled) add(MiDailyStream.STRESS_POINTS.key)
+                if ("steps" in enabled) add(MiDailyStream.STAND.key)
+            }
+            for (key in optional) probes += Spec(key, optional = true) {
+                apiProvider().hasFitnessDataBefore(key, endEpochSeconds)
             }
         }
 

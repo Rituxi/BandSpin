@@ -12,8 +12,10 @@ import com.bandspin.relay.state.StateApi
 import com.bandspin.relay.state.StateDelivery
 import com.bandspin.relay.transport.KtorRelayUploader
 import com.bandspin.relay.transport.RelayTransport
+import com.bandspin.relay.util.currentDeviceTzOffsetMinutes
 import com.bettermifitness.sync.data.localstore.HealthDestinationWriter
 import com.bettermifitness.sync.data.localstore.LocalEraseListener
+import com.bettermifitness.sync.data.repository.MiDailySync
 import com.bettermifitness.sync.di.androidAppContext
 import com.bettermifitness.sync.di.initKoin
 import com.bettermifitness.sync.di.provideAndroidContext
@@ -53,6 +55,7 @@ fun bandSpinModule(): Module = module {
     }
 
     single { DeliveryLedgerStore(backend = get()) }
+    single { MiDailySync(get(), ::currentDeviceTzOffsetMinutes) }
     single<LocalEraseListener> { get<DeliveryLedgerStore>() }
     single<RelayTransport> { KtorRelayUploader() }
     single<StateApi> { KtorStateApi() }

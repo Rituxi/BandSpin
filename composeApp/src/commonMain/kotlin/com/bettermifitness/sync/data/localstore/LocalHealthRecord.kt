@@ -10,8 +10,8 @@ import com.bettermifitness.sync.sync.SyncMethod
  * source-independent hash of account, metric, and canonical start/end,
  * so the same record re-delivered with a corrected value, or by the
  * other source after a method switch, updates the same row.
- * Typed columns ([value], timestamps) carry point samples; [payloadJson]
- * is only for sessions and workouts, never point samples.
+ * Typed columns ([value], timestamps) carry the measurement. [payloadJson]
+ * holds sessions, workouts and native extras such as a grade or daily goal.
  */
 data class LocalHealthRecord(
     val fingerprint: String,

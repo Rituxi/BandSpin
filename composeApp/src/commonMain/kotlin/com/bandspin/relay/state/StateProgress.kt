@@ -23,6 +23,7 @@ data class StateProgress(
     val splitDates: Set<String> = emptySet(),
     val rejected: Map<String, String> = emptyMap(),
     val history: StateHistory? = null,
+    val capabilitiesCheckedAt: Long = 0,
 ) {
     internal val secretName: String get() = "bandspin_state_${checkpoint.id}_${checkpoint.generation}"
 
@@ -75,6 +76,11 @@ data class StateHistory(val from: Long, val before: Long) {
 
 internal class DayChange(val date: String, val packet: DailyPacket?) {
     val hash: String = packet?.contentSha256().orEmpty()
+    fun hasDailyReports(): Boolean {
+        val summary = packet?.summary ?: return false
+        return summary.stress != null || summary.sleep?.score != null || summary.activity?.stepsGoal != null ||
+            summary.activity?.activeKcalGoal != null || summary.activity?.standCount != null
+    }
     val size: Int by lazy {
         packet?.let { WearableSyncSchema.json.encodeToString(DailyPacket.serializer(), it).encodeToByteArray().size }
             ?: date.length + 2

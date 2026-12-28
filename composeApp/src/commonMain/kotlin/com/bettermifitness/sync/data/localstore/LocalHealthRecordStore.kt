@@ -163,6 +163,13 @@ class LocalHealthRecordStore(
         return UpsertOneResult(UpsertOutcome.CORRECTED, existing.fingerprint)
     }
 
+    /** Called under the store lock and transaction in [storeDailyPoints]. True for a new row. */
+    internal fun insertOrUpdateDailyPoint(accountId: String, record: LocalHealthRecord): Boolean {
+        val destination = RecordDestination.HEALTH
+        val saved = upsertOne(accountId, record, destination, allowResurrectRetired = true)
+        queries.markDestinationUnsupported(accountId, saved.fingerprint, destination.name)
+        return saved.outcome == UpsertOutcome.INSERTED
+    }
 
     /**
      * Authoritative replacement of one metric over a time range

@@ -7,6 +7,8 @@ import com.bandspin.relay.model.WearableSyncSchema
 import com.bandspin.relay.state.KtorStateApi
 import com.bandspin.relay.state.StateReply
 import com.bandspin.relay.token.ConnectionTokenCodec
+import com.bettermifitness.sync.data.localstore.DailyMetrics
+import com.bettermifitness.sync.sync.MetricKeys
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -101,6 +103,27 @@ class StateApiTest {
             repeat(3) { assertIs<StateReply.Success>(api.upload(key, 1, it == 0, batch)) }
         }
         assertEquals(5, count)
+    }
+
+    @Test
+    fun policyIsOptionalAndDoesNotGrantNewScopes() = runBlocking {
+        val standard = receipt().replace(""""sleep","heart","activity"""", """"sleep","heart","activity","workouts","oxygen"""")
+        val extended = standard.replace(""""revision":1""", """"revision":1,"metrics":["stress","future"]""")
+        val unknownGrant = extended.replace(""""oxygen"""", """"oxygen","stress"""")
+        val replies = ArrayDeque(listOf(standard, extended, unknownGrant))
+        val engine = MockEngine { respond(replies.removeFirst()) }
+        HttpClient(engine).use { client ->
+            val api = KtorStateApi { client }
+            val old = assertIs<StateReply.Success>(api.status(key)).checkpoint
+            val updated = assertIs<StateReply.Success>(api.status(key)).checkpoint
+            assertTrue(old.sameConnection(updated))
+            val enabled = setOf(MetricKeys.HEART_RATE, MetricKeys.STEPS)
+            assertEquals(enabled, old.allowedMetrics(enabled))
+            assertEquals(enabled + DailyMetrics.forEnabled(enabled), updated.allowedMetrics(enabled))
+            assertTrue(updated.allowedMetrics(emptySet()).isEmpty())
+            assertIs<StateReply.Failure>(api.status(key))
+            Unit
+        }
     }
 
     @Test

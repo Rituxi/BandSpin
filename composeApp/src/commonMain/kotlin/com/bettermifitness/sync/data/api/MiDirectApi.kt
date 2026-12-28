@@ -140,6 +140,11 @@ class MiDirectApi(private val client: MiDataClient) {
     /** Exposed for shared FDS downloads (session owns the underlying HTTP client). */
     fun dataClient(): MiDataClient = client
 
+    internal suspend fun dailyRows(stream: MiDailyStream, startExclusive: Long, endInclusive: Long) =
+        readMiDailyRows(stream, startExclusive, endInclusive) { path, params ->
+            client.post(path = path, payload = params)
+        }
+
     /**
      * Fetches paginated fitness data by time range (newest-first).
      * Maps Mi's raw encrypted response to [FitnessResponse].
@@ -672,7 +677,8 @@ class MiDirectApi(private val client: MiDataClient) {
             sex = obj["sex"]?.jsonPrimitive?.content,
             age = obj["age"]?.jsonPrimitive?.content?.toIntOrNull(),
             height = obj["height"]?.jsonPrimitive?.content?.toIntOrNull(),
-            dailyStepGoal = obj["daily_step_goal"]?.jsonPrimitive?.content?.toIntOrNull(),
+            dailyStepGoal = obj["daily_step_goal"].asStringOrNull()?.toIntOrNull(),
+            dailyCalGoal = obj["daily_cal_goal"].asStringOrNull()?.toIntOrNull(),
         )
     }
 

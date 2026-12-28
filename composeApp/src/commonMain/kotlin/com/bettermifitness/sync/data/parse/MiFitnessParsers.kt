@@ -22,6 +22,8 @@ import com.bettermifitness.sync.health.WorkoutExclusionWindow
 import com.bettermifitness.sync.health.WorkoutOverlapGeometry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
@@ -644,20 +646,21 @@ object MiFitnessParsers {
      * to one session per segment.
      */
     fun parseSleepSessions(entries: List<RawFitnessEntry>): List<SleepSession> =
-        dedupeSleepSessions(
-            entries
-                .filter { it.key in SLEEP_KEYS }
-                .flatMap { entry -> parseSegmentSessions(entry) },
-        )
+        dedupeSleepSessions(sleepSegments(entries)).map { it.session }
+
+    internal fun sleepSegments(entries: List<RawFitnessEntry>): List<ParsedSleep> =
+        entries.filter { it.key in SLEEP_KEYS }.flatMap(::parseSegmentSessions)
 
     fun parseSleepSession(entry: RawFitnessEntry): SleepSession? =
         parseSegmentSessions(entry).firstOrNull()?.session
 
     /** A parsed sleep session plus the signals used to resolve `sid` duplicates. */
     internal class ParsedSleep(
+        val source: RawFitnessEntry,
         val session: SleepSession,
         val phone: Boolean,
         val rich: Boolean,
+        val sid: String? = source.sid,
     )
 
     /**
@@ -670,7 +673,7 @@ object MiFitnessParsers {
      * duplicates and only the richer one is kept. Phone-only or
      * stageless-only sleep (no wearable) is preserved.
      */
-    private fun dedupeSleepSessions(parsed: List<ParsedSleep>): List<SleepSession> {
+    internal fun dedupeSleepSessions(parsed: List<ParsedSleep>): List<ParsedSleep> {
         val ranked = parsed.sortedWith(
             compareBy<ParsedSleep> { it.phone }
                 .thenBy { !it.rich }
@@ -693,7 +696,7 @@ object MiFitnessParsers {
                 kept[kept.indexOf(duplicateOf)] = OpenSleepParser.mergeHrv(duplicateOf, candidate)
             }
         }
-        return kept.map { it.session }.sortedBy { it.startTime }
+        return kept.sortedBy { it.session.startTime }
     }
 
     /** Overlap of two sessions as a fraction of the shorter span (0.0–1.0). */
@@ -786,7 +789,11 @@ object MiFitnessParsers {
                 obj.intField("avg_hr") != null ||
                 rawStages.any { it.stage in 2..4 }
 
+            // Daily envelopes can use sid=default while each segment names its own source.
+            val sid = (obj["sid"] as? JsonPrimitive)?.contentOrNull ?: entry.sid
             ParsedSleep(
+                source = entry,
+                sid = sid,
                 session = SleepSession(
                     startTime = obj.epochField("bedtime") ?: entry.time,
                     endTime = endTime,
@@ -801,11 +808,7 @@ object MiFitnessParsers {
                     hrvAnalysisTimeSec = hrvAnalysis,
                     tzIn15Min = obj.miTimezoneOrNull(),
                 ),
-                // Envelope rows carry sid=default; the segment itself
-                // names its source sid (issue #52 sample).
-                phone = entry.isPhoneStream() ||
-                    obj["sid"]?.jsonPrimitive?.content
-                        ?.startsWith(PHONE_SID_PREFIX) == true,
+                phone = entry.isPhoneStream() || sid?.startsWith(PHONE_SID_PREFIX) == true,
                 rich = rich,
             )
         } catch (_: Exception) {

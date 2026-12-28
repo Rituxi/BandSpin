@@ -45,6 +45,8 @@ internal object OpenSleepParser {
     ): MiFitnessParsers.ParsedSleep =
         if (kept.session.avgHrvMs == null && duplicate.session.avgHrvMs != null) {
             MiFitnessParsers.ParsedSleep(
+                source = kept.source,
+                sid = kept.sid,
                 session = kept.session.copy(
                     avgHrvMs = duplicate.session.avgHrvMs,
                     // Preserve the duplicate's HRV timestamp identity: without
@@ -109,6 +111,7 @@ internal object OpenSleepParser {
                 "sleep_rem_duration",
             ).sumOf { fields[it] ?: with(MiFitnessParsers) { root.longField(it) } ?: 0L }
             MiFitnessParsers.ParsedSleep(
+                source = entry,
                 session = SleepSession(
                     startTime = bedtime,
                     endTime = wakeUp,

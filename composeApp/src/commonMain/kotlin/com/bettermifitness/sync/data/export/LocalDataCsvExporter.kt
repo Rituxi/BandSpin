@@ -1,6 +1,7 @@
 package com.bettermifitness.sync.data.export
 
 import com.bettermifitness.sync.data.localstore.CloudRecordMapper
+import com.bettermifitness.sync.data.localstore.DailyMetrics
 import com.bettermifitness.sync.data.localstore.LocalHealthRecord
 import com.bettermifitness.sync.sync.MetricKeys
 
@@ -62,6 +63,9 @@ object LocalDataCsvExporter {
         files += bloodPressureFile(sorted.filter { it.metric in BLOOD_PRESSURE_METRICS })
         files += temperatureFile(sorted.filter { it.metric in TEMPERATURE_METRICS })
         files += WorkoutCsvExport.files(byMetric[MetricKeys.WORKOUTS].orEmpty())
+        for (metric in DAILY_COLUMNS.keys) {
+            byMetric[metric]?.let { files += dailyFile(metric, it) }
+        }
         files += genericFiles(byMetric)
 
         val present = files.filterNotNull()
@@ -290,6 +294,31 @@ object LocalDataCsvExporter {
         return csv.build()
     }
 
+    /** Calendar labels are already local dates. Only the individual measurements have a clock time. */
+    private fun dailyFile(metric: String, records: List<LocalHealthRecord>): ExportFile {
+        val csv = CsvBuilder("$metric.csv", DAILY_COLUMNS.getValue(metric) + "source")
+        for (record in records) {
+            val time = isoUtc(record.timestampSeconds)
+            val date = time.take(10)
+            val value = csvNumber(record.value)
+            val source = record.csvSource()
+            when (metric) {
+                DailyMetrics.STRESS -> csv.row(
+                    time, timezoneOffset(record.timezoneQuarterHours), value,
+                    DailyMetrics.optionalInt(record, 1..4)?.toString().orEmpty(), source,
+                )
+                DailyMetrics.STAND -> csv.row(date, value, DailyMetrics.optionalInt(record, 1..24)?.toString().orEmpty(), source)
+                DailyMetrics.STRESS_REPORT -> {
+                    val extra = DailyMetrics.report(record)
+                    val fields = listOf(extra?.min, extra?.max, extra?.relax, extra?.mild, extra?.moderate, extra?.severe)
+                    csv.row(date, value, *fields.map { it?.toString().orEmpty() }.toTypedArray(), source)
+                }
+                else -> csv.row(date, value, source)
+            }
+        }
+        return csv.build()
+    }
+
     /** Metrics with no dedicated layout still export, never skipped. */
     private fun genericFiles(
         byMetric: Map<String, List<LocalHealthRecord>>,
@@ -348,6 +377,17 @@ object LocalDataCsvExporter {
         MetricKeys.SKIN_TEMPERATURE,
     )
 
+    private val DAILY_COLUMNS = mapOf(
+        DailyMetrics.SLEEP_SCORE to listOf("date", "sleep_score"),
+        DailyMetrics.STEPS_GOAL to listOf("date", "steps_goal"),
+        DailyMetrics.KCAL_GOAL to listOf("date", "active_kcal_goal"),
+        DailyMetrics.STAND to listOf("date", "stand_count", "stand_goal"),
+        DailyMetrics.STRESS to listOf("timestamp_utc", "timezone_offset", "score", "grade"),
+        DailyMetrics.STRESS_REPORT to listOf(
+            "date", "avg_score", "min_score", "max_score", "relax_min", "mild_min", "moderate_min", "severe_min",
+        ),
+    )
+
     private val HANDLED_METRICS: Set<String> = setOf(
         MetricKeys.HEART_RATE,
         MetricKeys.RESTING_HEART_RATE,
@@ -359,5 +399,5 @@ object LocalDataCsvExporter {
         MetricKeys.ACTIVE_CALORIES,
         MetricKeys.SLEEP,
         MetricKeys.WORKOUTS,
-    ) + WEIGHT_COLUMNS.keys + BLOOD_PRESSURE_METRICS + TEMPERATURE_METRICS
+    ) + WEIGHT_COLUMNS.keys + BLOOD_PRESSURE_METRICS + TEMPERATURE_METRICS + DAILY_COLUMNS.keys
 }

@@ -3,16 +3,15 @@ package com.bandspin.relay.aggregator
 import com.bandspin.relay.model.SleepStageSpan
 import com.bandspin.relay.model.SleepSummary
 import com.bandspin.relay.model.WearableSyncSchema
-import com.bandspin.relay.util.LocalCalendarMath
 import com.bettermifitness.sync.data.api.SleepSession
+import com.bettermifitness.sync.data.parse.MiDailyParsers
 import com.bettermifitness.sync.health.HealthDataNormalizer
 import com.bettermifitness.sync.health.HealthDataNormalizer.MiSleepStageKind
 import kotlin.math.roundToInt
 
 internal data class AttributedSleep(val session: SleepSession, val offsetSec: Int, val observedAt: Long) {
     // A short session ending in the afternoon or evening is an estimate, not a device classification.
-    val nap = LocalCalendarMath.localHourOfDay(session.endTime, offsetSec) in 12..21 &&
-        session.endTime - session.startTime < 180L * 60
+    val nap = MiDailyParsers.isNap(session.endTime + offsetSec, session.endTime - session.startTime)
     val bedStart = session.inBedStart.takeIf { it in 1L..session.startTime } ?: session.startTime
     val bedEnd = maxOf(session.endTime, session.inBedEnd)
 }

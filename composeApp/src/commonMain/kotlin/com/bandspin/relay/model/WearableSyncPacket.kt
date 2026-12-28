@@ -14,9 +14,9 @@ import kotlinx.serialization.json.Json
  * 1. 按自然日 [DailyPacket] 组织（幂等覆盖键：`date`），天然支持当天日内增量重传与历史回填。
  * 2. 每日包预先拆分为两大语义层：
  *    - [DailySummary]：按日摘要，适合长期存档与趋势分析；
- *      包含睡眠与零星小睡摘要、静息与全天心率/HRV、血氧、步数/距离/热量/VO2Max、体表体温、
+ *      包含睡眠与小睡、静息与全天心率/HRV、压力、血氧、步数/距离/热量/VO2Max、有效站立和目标、体表体温、
  *      剔除重型 GPS 轨迹后的单次运动摘要、体脂秤 14 项身体成分单点测量、独立穿戴域血压测量。
- *    - [DailySeries]：紧凑日内波形序列（288 槽位 5 分钟心率直方图、稀疏血氧点、24 小时步数/热量柱、
+ *    - [DailySeries]：紧凑日内波形序列（288 槽位 5 分钟心率直方图、血氧与压力点、24 小时步数/热量柱、
  *      标准化睡眠分期时间轴），按需用于单日详情图表渲染。
  * 3. 品牌中立且平台无关：不绑定小米内部枚举值，未来接入蓝牙直连或其他穿戴设备均可直接复用同一协议。
  */
@@ -66,7 +66,7 @@ data class DailyPacket(
     val updatedAt: Long = 0L,
     /** 每日核心摘要、单次运动简报、体脂秤与穿戴血压单点测量。 */
     val summary: DailySummary = DailySummary(),
-    /** 日内图表层：5 分钟粒度心率、稀疏血氧、24 小时步数/热量分布、睡眠分期区间。 */
+    /** 日内图表包含 5 分钟粒度心率、血氧与压力点、24 小时步数/热量分布、睡眠分期区间。 */
     val series: DailySeries = DailySeries(),
 ) {
     /** 是否包含至少一项有效穿戴健康数据。 */
@@ -99,11 +99,13 @@ data class DailySummary(
     val workouts: List<WorkoutBrief> = emptyList(),
     val body: List<BodyCompositionSpot> = emptyList(),
     val bloodPressure: List<BloodPressureSpot> = emptyList(),
+    val stress: StressSummary? = null,
 ) {
     fun hasAnyData(): Boolean =
         sleep != null ||
             heart != null ||
             oxygen != null ||
+            stress != null ||
             activity != null ||
             temperature != null ||
             workouts.isNotEmpty() ||
@@ -134,6 +136,8 @@ data class SleepSummary(
     val napMin: Int = 0,
     /** 当日日间午睡/小睡次数。 */
     val napCount: Int = 0,
+    /** 来自源端的全天睡眠分数，按醒来日只保留一份。 */
+    val score: Int? = null,
 )
 
 /**
@@ -173,7 +177,27 @@ data class ActivitySummary(
     val distanceM: Int? = null,
     val activeKcal: Int? = null,
     val vo2Max: Double? = null,
+    val stepsGoal: Int? = null,
+    val activeKcalGoal: Int? = null,
+    val standCount: Int? = null,
+    val standGoal: Int? = null,
 )
+
+@Serializable
+data class StressSummary(
+    val avgScore: Int,
+    val minScore: Int? = null,
+    val maxScore: Int? = null,
+    /** 详情中实际有采样的分钟数。 */
+    val sampleCount: Int? = null,
+    val relaxMin: Int? = null,
+    val mildMin: Int? = null,
+    val moderateMin: Int? = null,
+    val severeMin: Int? = null,
+)
+
+@Serializable
+data class StressPoint(val min: Int, val score: Int, val grade: Int? = null)
 
 /**
  * 体温与腕部皮肤温度摘要（摄氏度，保留 2 位小数）。
@@ -262,10 +286,12 @@ data class DailySeries(
     val kcal1h: List<Int> = emptyList(),
     /** 当日归属的睡眠与午睡分期时间轴（按开始时间升序排列）。 */
     val sleepStages: List<SleepStageSpan> = emptyList(),
+    val stressPts: List<StressPoint> = emptyList(),
 ) {
     fun hasAnyData(): Boolean =
         hr5m.isNotEmpty() ||
             spo2Pts.isNotEmpty() ||
+            stressPts.isNotEmpty() ||
             steps1h.isNotEmpty() ||
             kcal1h.isNotEmpty() ||
             sleepStages.isNotEmpty()

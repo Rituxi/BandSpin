@@ -14,6 +14,7 @@ import com.bandspin.relay.transport.RelayTransport
 import com.bandspin.relay.transport.RelayUploadResult
 import com.bandspin.relay.util.LocalCalendarMath
 import com.bandspin.relay.util.currentDeviceTzOffsetMinutes
+import com.bettermifitness.sync.data.localstore.DailyMetrics
 import com.bettermifitness.sync.data.localstore.LocalHealthRecordStore
 import com.bettermifitness.sync.data.localstore.firstVisibleRecords
 import com.bettermifitness.sync.data.preferences.SyncPreferencesPort
@@ -71,7 +72,7 @@ class BandSpinRelayCoordinator(
             return@withContext null
         }
         val window = window()
-        val metrics = progress.checkpoint.allowedMetrics(window.metrics)
+        val metrics = progress.checkpoint.allowedMetrics(window.metrics) - DailyMetrics.requiresMeasurement
         val before = minOf(window.first, progress.history?.from ?: window.first)
         val floor = progress.checkpoint.minDate?.let(LocalCalendarMath::parseIsoDateToEpochDay) ?: 0L
         if (before <= floor) return@withContext null
@@ -121,9 +122,12 @@ class BandSpinRelayCoordinator(
             val account = ledgerStore.currentData().account(accountId)
             try {
                 val key = ScanKey(accountId, generation, account.revision, localStore.contentRevision(), window())
-                if (key == lastScan && !needsRetry(account)) return
+                val checked = stateDelivery.checkCapabilities(accountId, account, key.window.metrics) { current(key) }
+                if (checked.revision != account.revision || !sameSession(accountId, generation)) return
+                if (checked.state?.checkpoint?.policy?.metrics != account.state?.checkpoint?.policy?.metrics) lastScan = null
+                if (key == lastScan && !needsRetry(checked)) return
                 busy.value = true
-                if (flush(key, account, manual, allowRecovery = true) && current(key)) {
+                if (flush(key, checked, manual, allowRecovery = true) && current(key)) {
                     flush(key, ledgerStore.currentData().account(accountId), manual, allowRecovery = false)
                 }
             } catch (e: CancellationException) {
@@ -166,7 +170,8 @@ class BandSpinRelayCoordinator(
         var end = window.today
         while (end >= window.first) {
             val start = maxOf(window.first, end - PAGE_DAYS + 1)
-            val latest = read(accountId, window, start, end).lastOrNull()
+            val preview = window.copy(metrics = window.metrics + DailyMetrics.forEnabled(window.metrics))
+            val latest = read(accountId, preview, start, end).lastOrNull()
             if (!sameSession(accountId, generation) || window() != window ||
                 syncPreferences.enabledMetrics.first() != window.metrics
             ) {

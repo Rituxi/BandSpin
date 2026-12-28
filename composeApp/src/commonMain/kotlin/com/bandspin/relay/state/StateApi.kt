@@ -7,6 +7,7 @@ import com.bandspin.relay.transport.KtorRelayUploader
 import com.bandspin.relay.transport.relayHttpClient
 import com.bandspin.relay.util.LocalCalendarMath
 import com.bandspin.relay.util.gzipCompressOrNull
+import com.bettermifitness.sync.data.localstore.DailyMetrics
 import com.bettermifitness.sync.sync.MetricKeys
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -26,6 +27,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+private val standardGroups = setOf("sleep", "heart", "oxygen", "activity", "workouts")
 private val scopes = mapOf(
     "sleep" to setOf(MetricKeys.SLEEP),
     "heart" to setOf(MetricKeys.HEART_RATE, MetricKeys.RESTING_HEART_RATE, MetricKeys.HRV),
@@ -45,7 +47,11 @@ data class StatePolicy(
     val dailyLimit: Int,
     val detailDays: Int,
     val revision: Long,
-)
+    /** Optional server capabilities. An old policy has no extension fields. */
+    val metrics: Set<String> = emptySet(),
+) {
+    val supportsDailyReports: Boolean get() = "stress" in metrics
+}
 
 /** Only the non-secret part of an exchange or receipt is serializable. */
 @Serializable
@@ -71,8 +77,13 @@ data class StateCheckpoint(
         require(LocalCalendarMath.parseIsoDateToEpochDay(detailFrom) != null)
     }
 
-    fun allowedMetrics(enabled: Set<String>): Set<String> =
-        enabled.intersect(metrics.flatMap { scopes.getValue(it) }.toSet())
+    internal fun dailyMetrics(granted: Set<String>) =
+        DailyMetrics.forEnabled(granted, stress = metrics == standardGroups)
+
+    fun allowedMetrics(enabled: Set<String>): Set<String> {
+        val granted = enabled.intersect(metrics.flatMap { scopes.getValue(it) }.toSet())
+        return if (policy.supportsDailyReports) granted + dailyMetrics(granted) else granted
+    }
 
     fun sameConnection(other: StateCheckpoint): Boolean =
         id == other.id && generation == other.generation && metrics == other.metrics
