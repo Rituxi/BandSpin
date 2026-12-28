@@ -3,6 +3,7 @@ package com.bettermifitness.sync.data.parse
 import com.bettermifitness.sync.data.api.MiDailyRow
 import com.bettermifitness.sync.data.localstore.DailyMetrics.StressReport
 import com.bettermifitness.sync.data.time.resolveOffsetSecondsFromMiUnits
+import com.bettermifitness.sync.health.HealthDataNormalizer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -110,7 +111,7 @@ internal object MiDailyParsers {
     fun stressSample(row: MiDailyRow): StressSample? {
         val value = row.value
         val score = (value.integer("stress") ?: value.integer("stress_value"))?.takeIf { it in 1..100 } ?: return null
-        val time = (value["time"] as? JsonPrimitive)?.longOrNull ?: row.time
+        val time = HealthDataNormalizer.toEpochSeconds((value["time"] as? JsonPrimitive)?.longOrNull ?: row.time)
         val grade = value.integer("grade")?.takeIf { it in 1..4 }
         val zone = row.offsetSeconds?.takeIf { it % 900 == 0 }?.div(900) ?: value.integer("timezone")
         return StressSample(time, score, grade, zone?.takeIf { it in -48..56 })

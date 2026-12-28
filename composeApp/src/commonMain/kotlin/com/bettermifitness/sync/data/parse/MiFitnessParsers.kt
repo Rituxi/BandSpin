@@ -18,6 +18,7 @@ import com.bettermifitness.sync.data.api.Vo2MaxSample
 import com.bettermifitness.sync.data.api.WeightMeasurement
 import com.bettermifitness.sync.data.api.WorkoutSession
 import com.bettermifitness.sync.data.api.WorkoutTimedSample
+import com.bettermifitness.sync.health.HealthDataNormalizer
 import com.bettermifitness.sync.health.WorkoutExclusionWindow
 import com.bettermifitness.sync.health.WorkoutOverlapGeometry
 import kotlinx.serialization.json.Json
@@ -176,9 +177,10 @@ object MiFitnessParsers {
         for (entry in entries) {
             try {
                 val obj = json.parseToJsonElement(entry.value).jsonObject
-                val time = obj["time"]?.jsonPrimitive?.long
+                val rawTime = obj["time"]?.jsonPrimitive?.long
                     ?: entry.time.takeIf { fallbackToEntryTime && it > 0 }
                     ?: continue
+                val time = HealthDataNormalizer.toEpochSeconds(rawTime)
                 val value = valueOf(obj) ?: continue
                 val row = MinuteRow(time, entry.isPhoneStream(), obj)
                 byTime.getOrPut(time) { mutableListOf() }.add(row to value)

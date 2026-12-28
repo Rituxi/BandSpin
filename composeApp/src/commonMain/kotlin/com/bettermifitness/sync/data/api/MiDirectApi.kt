@@ -1,5 +1,6 @@
 package com.bettermifitness.sync.data.api
 
+import com.bettermifitness.sync.health.HealthDataNormalizer
 import com.bettermifitness.sync.health.WorkoutWritePlanner
 import com.mifitness.miclient.api.MiDataClient
 import com.mifitness.miclient.api.MiApiException
@@ -127,6 +128,31 @@ sealed interface WeightUploadResult {
     data class Rejected(val code: Int?, val message: String?) : WeightUploadResult
 }
 
+/** Mi can omit the bucket containing start_time. Keep the extra day out of the original window. */
+internal class MiSampleWindow(private val key: String, private val start: Long, val end: Long) {
+    val padded = key == "heart_rate" || key == "spo2" || key == "calories"
+    val queryStart = if (padded) start - MI_SAMPLE_LOOKBACK_SECONDS else start
+
+    fun select(page: FitnessResult<HeartRateEntry>): FitnessResult<HeartRateEntry>? {
+        if (!padded) return page
+        var pastStart = false
+        val rows = page.dataList.filter { row ->
+            val raw = if (row.time > 0) row.time else measurementTime(row) ?: return null
+            val time = HealthDataNormalizer.toEpochSeconds(raw)
+            // Only the outer clock determines reverse page order.
+            if (row.time > 0 && time < start) pastStart = true
+            time in start..end
+        }
+        return page.copy(dataList = rows, hasMore = page.hasMore && !pastStart)
+    }
+
+    private fun measurementTime(row: HeartRateEntry): Long? = runCatching {
+        val fields = Json.parseToJsonElement(row.value).jsonObject
+        val time = fields["time"] ?: fields["date_time"].takeIf { key == "spo2" }
+        time?.jsonPrimitive?.longOrNull?.takeIf { it > 0 }
+    }.getOrNull()
+}
+
 /**
  * Direct-to-Mi implementation of the data API. Uses [MiDataClient] to make
  * encrypted calls to Mi's health endpoints — no Go proxy needed.
@@ -155,10 +181,11 @@ class MiDirectApi(private val client: MiDataClient) {
         to: String,
         nextKey: String? = null,
     ): FitnessResponse<HeartRateEntry> {
+        val window = MiSampleWindow(key, parseToUnix(from), parseToUnix(to))
         val payload = buildMap<String, Any?> {
             put("key", key)
-            put("start_time", parseToUnix(from))
-            put("end_time", parseToUnix(to))
+            put("start_time", window.queryStart)
+            put("end_time", window.end)
             put("reverse", true)
             if (!nextKey.isNullOrEmpty()) put("next_key", nextKey)
         }
@@ -166,7 +193,10 @@ class MiDirectApi(private val client: MiDataClient) {
             path = "/app/v1/data/get_fitness_data_by_time",
             payload = payload,
         )
-        return parseDataListResponse(result)
+        if (!window.padded) return parseDataListResponse(result)
+        if (miDataPage(result) == null) return FitnessResponse()
+        val response = parseDataListResponse(result)
+        return response.copy(result = response.result?.let(window::select))
     }
 
     /**

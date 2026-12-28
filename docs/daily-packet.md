@@ -33,30 +33,37 @@ BandSpin 先把小米运动健康记录写入本机数据库，再按本地自�
 
 ### 可选的原生日报
 
-Android 通过原小米会话按本次同步窗口读取 [直连日报与采样](https://github.com/Jenwein/mifit/blob/main/notes/domain-catalog.md#L71-L116)。聚合行的 `time` 是本地自然日对应的 UTC 零点标签，不能按设备时区再次偏移。[小米开放平台数据类型](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2329) 用于核对单位，直连字段以实际响应为准。不同账号、地区和型号可能缺项。所有新增值随账号写入本机原记录库，跳过 Health Connect。
+BandSpin 沿用小米会话读取[日报和采样](https://github.com/Jenwein/mifit/blob/main/notes/domain-catalog.md#L71-L116)。日报的 `time` 用 UTC 零点标记本地日期，无需再换算时区。字段以直连响应为准，单位参照[小米开放平台](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2329)。这些记录按账号保存在本机，不写入 Health Connect。
 
-分页中断时保留该来源已确认的记录。完整分页中，同日相同的日报只取一份，同一来源在同日返回互相冲突的值时跳过该日，其他日期仍可更新或撤回。
+连续心率、血氧、活动消耗和压力采样向前多查一天，避免[漏掉起始时段](https://github.com/Jenwein/mifit/blob/65c984f55eaba804824bc3720cdc80e85db7e891/notes/domain-catalog.md#L330-L335)。秒和毫秒时间戳统一按秒比较，只保留原范围内的记录，倒序翻页越过起点即停止。
+
+分页中断或缺少 `data_list`、`has_more` 时保留旧记录。只有完整响应才能确认记录已撤回。同一来源的日报按天去重，遇到冲突只跳过该日。
 
 | 详情与概览 | 来源和缺测规则 |
 | --- | --- |
-| `summary.sleep.score` → `sleepScore` | `daily_report/sleep.sleep_score`，整数 0 至 100。仅在有主睡眠的醒来日使用一份。日报带睡眠段时核对醒来日。常规原始行只取去重后保留的主睡眠来源，且醒来日唯一、分数无冲突时才补用。小睡不单独计分。 |
-| `summary.activity.stepsGoal` → `stepsGoal` | 同日 `daily_fitness/goal` 的 `goal_items` 中 field 1 的正整数目标，随实际步数提供。 |
-| `summary.activity.activeKcalGoal` → `activeKcalGoal` | 同表 field 2 的正整数目标，随活动千卡提供。仅当达成值与同日 `daily_report/calories.calories` 正值相符时使用。总消耗、基础代谢和 `getMe()` 当前目标不用于补历史。 |
-| `summary.activity.standCount, standGoal` → 同名 | [活动次数](https://github.com/Jenwein/mifit/blob/65c984f55eaba804824bc3720cdc80e85db7e891/src/mifit/domains/activity_daily.py#L1-L18) 取 `daily_report/valid_stand.count`，0 至 24 次，0 有效。[同日目标](https://github.com/Aaron-gx/mihealth-api/blob/05edd1308025795e124f8958b20f8408c41b1c82/API.md#L172-L184) 取 `daily_fitness/goal` 中 field 3 的 `target_value`，1 至 24 次，优先读取独立的 `stand_goal`。实际有活动时 `achieved_value` 仍可能为 0，不能用于填充次数。 |
-| `summary.stress.avgScore` → `stressAvg` | 优先采用 `daily_report/stress.avg_stress`，无日报时取有效分钟压力值的算术平均并四舍五入。压力值为 1 至 100 的整数，不根据心率推算。 |
+| `summary.sleep.score` → `sleepScore` | 优先取 `daily_report/sleep.sleep_score`（0 至 100），按主睡眠醒来日计一次。日报带分段时核对醒来日。缺分时仅采用去重后醒来日唯一、分数无冲突的主睡眠记录。 |
+| `summary.activity.stepsGoal` → `stepsGoal` | `goal_items` 中 `field=1` 的目标，随实际步数提供。 |
+| `summary.activity.activeKcalGoal` → `activeKcalGoal` | `field=2` 的目标，随活动千卡提供。要求 `achieved_value` 与同日 `daily_report/calories.calories` 相等且大于 0。 |
+| `summary.activity.standCount` → `standCount` | [活动次数](https://github.com/Jenwein/mifit/blob/65c984f55eaba804824bc3720cdc80e85db7e891/src/mifit/domains/activity_daily.py#L1-L18) 取 `daily_report/valid_stand.count`（0 至 24 次），按有起身活动的小时数统计。不能用目标的 `achieved_value` 代替。 |
+| `summary.activity.standGoal` → `standGoal` | [活动次数目标](https://github.com/Aaron-gx/mihealth-api/blob/05edd1308025795e124f8958b20f8408c41b1c82/API.md#L172-L184) 取 `field=3`（1 至 24 次），优先读 `stand_goal`，其次读 `goal_items`。仅随次数提供。 |
+| `summary.stress.avgScore` → `stressAvg` | 优先取 `daily_report/stress.avg_stress`。没有有效日报时，对各分钟的有效压力值求平均并四舍五入，不从心率推算。 |
 
-目标行要求 `date_time` 与 `time` 相同。活动次数随步数开关，按有起身活动的小时数统计，可独立出现在活动摘要。仅有目标时不生成次数，不从步数或活动时长推算。压力可带 `minScore, maxScore`，`sampleCount` 为有样本的分钟数。原生 `stress_scale` 四档分别对应 `relaxMin, mildMin, moderateMin, severeMin`，保留 0 分钟。明细 `series.stressPts` 每项为 `{min, score, grade?}`。分钟 0 至 1439，原生等级 1 放松、2 轻度、3 中度、4 重度。不补等级、分布或日级分类。
+三项目标取同日 `daily_fitness/goal` 的正整数 `target_value`，要求 `date_time` 与 `time` 相同。不用当前个人设置补历史目标。
 
-压力明细读取 `stress` 的 `stress` 或 `stress_value`，仅在实际返回 `grade` 时保留。为避免直连首段数据缺失，查询向前多取一天并在本地过滤到原时间窗口。倒序翻页到达窗口下界即停止。压力行缺少对应测量字段时，不据此删除旧记录。目标接口临时不可用时，活动次数可更新并保留该日已确认的目标。活动次数读取中断或数值无效时保留上次确认的读数，完整响应确认缺失后才移除。
+活动次数随步数开关同步，当天没有步数也可上传次数。目标读取中断时可更新次数并保留原目标。次数无效时保留原读数。
 
-本机 CSV 导出中，日报用自然日，压力点用 UTC 时刻和可用的时区偏移，同时保留原生等级、分档时长和活动次数目标。睡眠分数、步数和活动消耗目标只补充对应记录，单独存在时不触发历史补传提示。
+- `series.stressPts` 每项为 `{min, score, grade?}`。本地分钟为 0 至 1439，分数取 `stress` 或 `stress_value`（1 至 100）。仅保留原生等级，1 放松、2 轻度、3 中度、4 重度。
+- `summary.stress` 可带 `minScore`、`maxScore` 和有效采样分钟数 `sampleCount`。四档时长 `relaxMin`、`mildMin`、`moderateMin`、`severeMin` 只取自 `stress_scale`，保留 0 分钟。
+- 压力日报和采样按来源、日期分别确认。均值或采样值无效时，保留当天该来源未确认的旧记录，不影响其他日期的更正和撤回。
+
+本机 CSV 按自然日导出日报，按 UTC 时刻导出压力点，保留可用的时区偏移、原生等级、分档时长和活动次数目标。睡眠分、步数目标和活动消耗目标单独存在时不触发历史补传提示。
 
 ## State 连接与回执
 
 - 手机仅向 `https://state.luro.928889.xyz/v1/pairing/exchange` 提交 `stp_` 一次性口令，只接受指向同域 `/v1/relay` 的写入凭据。凭据按小米账号和连接代次隔离，由 Android Keystore 保护，不写入日包、普通配置、日志或网址。手机不接收 One 登录凭据。请求不跟随重定向。
 - 授权范围与本机开关取交集后再读取原始记录。默认五组为睡眠、心率、血氧、活动、运动。体温、体成分、穿戴血压需单独授权。运动内心率与区间也受心率授权限制。长按复制仍按本机开关整理。
-- `policy.metrics` 含 `stress` 表示服务支持上述扩展。配对和连接沿用原授权组。压力仅随原默认五组且本机连续心率开启时上传，明确自定义的授权不会增加压力。自定义 HTTPS 接收端继续使用原字段。
-- 升级后常规同步使用原凭据通过 `GET /v1/relay` 核对旧回执缺少的能力，保留代次、序号和待确认批次，不用重新配对。旧服务仍用原格式，最多每天主动检查一次能力。服务回退拒绝扩展时先核实同一连接，再按旧格式重建。已确认支持且无待传变更时不请求 State。
+- 仅当 State 的 `policy.metrics` 包含 `stress` 时才上传上述扩展字段。压力还要求授权范围恰好为默认五组，且本机已开启连续心率。自定义 HTTPS 接收端沿用原格式。
+- 升级无需重新配对。若旧回执未声明扩展能力，手机用原凭据查询 `GET /v1/relay`，成功后至少间隔 24 小时再主动检查。服务回退时先核对连接，再按原格式重建待传批次。
 - 自动和手动同步各自遵守回执中的间隔。刚结束的主睡眠或运动可优先上传，仍受额度限制。
 - 历史补传由用户发起，按日期从近到远分批处理，重启后可继续。清空云端后，常规同步和补传都跳过 `minDate` 之前的日期。
 - `POST /v1/relay` 另带 `X-BandSpin-Sequence` 和 `X-BandSpin-Trigger`（`manual` 或 `auto`）。每批最多 30 个日期、3 个自然月，批内按日期升序排列。压缩前后各不超过 1.5 MiB，单日最多 128 KiB。

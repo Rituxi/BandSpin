@@ -38,8 +38,9 @@ class MiDailySync(
         val offset = offsetMinutes() * 60
         val startSec = Instant.parse(from).epochSeconds
         val endSec = Instant.parse(to).epochSeconds
-        val first = (startSec + offset).floorDiv(DAY) * DAY
-        val last = (endSec + offset).floorDiv(DAY) * DAY
+        fun dayLabel(time: Long) = (time + offset).floorDiv(DAY) * DAY
+        val first = dayLabel(startSec)
+        val last = dayLabel(endSec)
         val dates = (first..last step DAY).toSet()
         val observed = HealthTimePolicy.nowEpochSeconds()
         var count = 0
@@ -47,8 +48,7 @@ class MiDailySync(
             run.requireSessionCurrent()
             return try {
                 if (stream == MiDailyStream.STRESS_POINTS) {
-                    // The service can skip the leading bucket. Filter the padded response locally.
-                    fetch(stream, startSec - DAY, endSec + 1)
+                    fetch(stream, startSec - 1, endSec)
                 } else {
                     fetch(stream, first - DAY, last)
                 }
@@ -88,17 +88,17 @@ class MiDailySync(
         suspend fun replace(
             metric: String,
             records: List<LocalHealthRecord>,
-            confirmedDates: Set<Long>?,
+            confirmedDates: Set<Long>,
             preservePayloadDates: Set<Long> = emptySet(),
         ) {
-            if (confirmedDates?.isEmpty() == true && records.isEmpty()) return
+            if (confirmedDates.isEmpty() && records.isEmpty()) return
             run.requireSessionCurrent()
             val samples = metric == DailyMetrics.STRESS
             val result = store.storeDailyPoints(
                 accountId = account, metric = metric, records = records,
                 fromSeconds = if (samples) startSec else first,
                 toSeconds = if (samples) endSec else last,
-                confirmedDates = confirmedDates,
+                canRetire = { time -> (if (samples) dayLabel(time) else time) in confirmedDates },
                 preservePayloadDates = preservePayloadDates,
             )
             run.logContext?.let { context ->
@@ -147,18 +147,25 @@ class MiDailySync(
             }
         }
         if (DailyMetrics.STRESS in selected) {
-            val stress = reports(MiDailyStream.STRESS) { "avg_stress" in it.value }
-            replace(DailyMetrics.STRESS_REPORT, stress.byDate.values.mapNotNull { row ->
-                val (avg, extra) = MiDailyParsers.stressReport(row.value) ?: return@mapNotNull null
+            val stress = reports(MiDailyStream.STRESS)
+            val summaries = stress.byDate.mapValues { (_, row) -> MiDailyParsers.stressReport(row.value) }
+            val confirmedReports = stress.confirmed - summaries.filterValues { it == null }.keys
+            replace(DailyMetrics.STRESS_REPORT, summaries.mapNotNull { (time, summary) ->
+                val (avg, extra) = summary ?: return@mapNotNull null
                 val payload = RecordPayloads.encodePayload(DailyMetrics.StressReport.serializer(), extra)
-                record(DailyMetrics.STRESS_REPORT, row.time, avg, payload)
-            }, stress.confirmed)
+                record(DailyMetrics.STRESS_REPORT, time, avg, payload)
+            }, confirmedReports)
             rows(MiDailyStream.STRESS_POINTS)?.let { points ->
-                val samples = points.mapNotNull(MiDailyParsers::stressSample).filter { it.time in startSec..endSec }
-                val complete = points.all { "stress" in it.value || "stress_value" in it.value }
+                val confirmed = dates.toMutableSet()
+                val samples = points.mapNotNull { row ->
+                    if (row.time !in startSec..endSec) return@mapNotNull null
+                    val sample = MiDailyParsers.stressSample(row)?.takeIf { it.time in startSec..endSec }
+                    if (sample == null) confirmed.remove(dayLabel(row.time))
+                    sample
+                }
                 replace(DailyMetrics.STRESS, samples.distinctBy { it.time }.map { p ->
                     record(DailyMetrics.STRESS, p.time, p.score, payload(p.grade), p.timezone)
-                }, confirmedDates = if (complete) null else emptySet())
+                }, confirmed)
             }
         }
         return count

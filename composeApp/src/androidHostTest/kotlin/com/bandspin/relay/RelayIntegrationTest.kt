@@ -995,8 +995,8 @@ class RelayIntegrationTest {
         fun load(stream: MiDailyStream, start: Long, end: Long): List<MiDailyRow> {
             called += stream
             if (stream == MiDailyStream.STRESS_POINTS) {
-                assertEquals(DAY - 86400, start)
-                assertEquals(DAY + 86400, end)
+                assertEquals(DAY - 1, start)
+                assertEquals(DAY + 86399, end)
                 return listOf(
                     miRow(DAY + 1, """{"stress":72,"grade":4}"""),
                     miRow(DAY + 2, """{"stress":10,"grade":1}"""),
@@ -1386,6 +1386,37 @@ class RelayIntegrationTest {
         assertNull(relay.configure("a", ENDPOINT_A))
         relay.afterSync("a")
         assertNull(requests.single().second.days.single().summary.stress)
+    }
+
+    @Test
+    fun invalidStressReadingsDoNotWithdrawConfirmedDataOrBlockOtherDays() = exercise {
+        enabledMetrics.value = setOf(MetricKeys.HEART_RATE)
+        server = server.copy(metrics = setOf("heart", "oxygen", "sleep", "activity", "workouts"),
+            policy = server.policy.copy(metrics = setOf("stress")))
+        connect()
+        val yesterday = DAY - 86400
+        suspend fun sync(report: String, sample: String, includeYesterday: Boolean) {
+            dailyRows(yesterday, days = 2) { stream, _, _ ->
+                if (stream == MiDailyStream.STRESS) listOf(miRow(DAY + 28800, report))
+                else buildList {
+                    add(miRow(DAY + 120, sample))
+                    if (includeYesterday) add(miRow(yesterday + 120, """{"stress":35}"""))
+                    add(miRow(yesterday - 5, """{"bpm":80}""")) // Outside the requested range.
+                }
+            }
+            relay.afterSync("a")
+        }
+        sync("""{"avg_stress":48}""", """{"stress":49}""", true)
+        val days = uploads.single().batch.days
+        assertEquals(2, days.size)
+        sync("""{"avg_stress":null}""", """{"stress":0}""", false)
+        val update = uploads.last().batch
+        assertEquals(listOf(days.first().date), update.withdrawnDates)
+        assertTrue(update.days.isEmpty())
+        assertEquals(days.last(), relay.latestPacketForCopy("a"))
+        sync("""{"avg_stress":51}""", """{"stress":52}""", false)
+        assertEquals(51, uploads.last().batch.days.single().summary.stress?.avgScore)
+        assertEquals(52, uploads.last().batch.days.single().series.stressPts.single().score)
     }
 
     @Test

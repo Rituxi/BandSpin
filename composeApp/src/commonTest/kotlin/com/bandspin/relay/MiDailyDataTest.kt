@@ -1,12 +1,17 @@
 package com.bandspin.relay
 
+import com.bettermifitness.sync.data.api.FitnessResult
+import com.bettermifitness.sync.data.api.HeartRateEntry
 import com.bettermifitness.sync.data.api.MiDailyRow
 import com.bettermifitness.sync.data.api.MiDailyStream
+import com.bettermifitness.sync.data.api.MiSampleWindow
 import com.bettermifitness.sync.data.api.readMiDailyRows
 import com.bettermifitness.sync.data.parse.MiDailyParsers
+import com.bettermifitness.sync.data.parse.MiFitnessParsers
 import com.bettermifitness.sync.data.parse.RawFitnessEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
@@ -17,6 +22,74 @@ class MiDailyDataTest {
     private val label = 1_778_371_200L
     private val midnight = label - 8 * 3600
     private fun row(json: String, day: Long = label) = MiDailyRow(day, Json.parseToJsonElement(json).jsonObject)
+
+    @Test
+    fun denseSamplesSurviveLeadingBucketLossWithoutPullingOlderHistory() {
+        val end = midnight + 14400
+        for (key in listOf("heart_rate", "spo2", "calories")) {
+            val window = MiSampleWindow(key, midnight, end)
+            fun page(vararg times: Long): FitnessResult<HeartRateEntry> {
+                // Simulate Mi omitting the whole two-hour bucket containing start_time.
+                val rows = times.filter { it / 7200 > window.queryStart / 7200 }.map { HeartRateEntry(key, it) }
+                return window.select(FitnessResult(rows, hasMore = true, nextKey = "older"))!!
+            }
+            val first = page(end, midnight + 7200)
+            assertTrue(first.hasMore)
+            assertEquals("older", first.nextKey)
+            val last = page(midnight + 60, midnight, midnight - 60)
+            assertEquals(listOf(midnight + 60, midnight), last.dataList.map { it.time })
+            assertFalse(last.hasMore)
+        }
+    }
+
+    @Test
+    fun sampleWindowsCompareMillisecondsAndSecondsBeforeFilteringAndPaging() {
+        val ms = midnight * 1000L
+        for (key in listOf("heart_rate", "spo2", "calories")) {
+            val window = MiSampleWindow(key, midnight, midnight + 60)
+            val nested = HeartRateEntry(key, value = """{"time":${ms + 60000}}""")
+            val first = HeartRateEntry(key, ms)
+            val older = HeartRateEntry(key, ms - 1000)
+            val page = FitnessResult(listOf(nested, first, older), hasMore = true)
+            val selected = window.select(page)
+            assertEquals(listOf(nested, first), selected?.dataList)
+            assertEquals(false, selected?.hasMore)
+        }
+        val rows = listOf(midnight, ms).map { RawFitnessEntry("calories", it, """{"time":$it,"calories":3}""") }
+        val energy = MiFitnessParsers.parseHourlyActiveCalories(rows).single()
+        assertEquals(midnight, energy.startTime)
+        assertEquals(3.0, energy.kilocalories)
+    }
+
+    @Test
+    fun stressUsesSecondsForBothTheEnvelopeAndMeasurementClock() = runTest {
+        val ms = midnight * 1000L
+        val rows = readMiDailyRows(MiDailyStream.STRESS_POINTS, midnight - 1, midnight) { _, _ ->
+            Json.parseToJsonElement(
+                """{"result":{"data_list":[{"key":"stress","time":$ms,"value":{"time":$ms,"stress":42}}],"has_more":false}}""",
+            )
+        }
+        assertEquals(midnight, rows?.singleOrNull()?.time)
+        assertEquals(midnight, rows?.singleOrNull()?.let(MiDailyParsers::stressSample)?.time)
+    }
+
+    @Test
+    fun aMissingOuterTimeUsesTheMeasurementTimeWithoutEndingPaging() {
+        val window = MiSampleWindow("spo2", midnight, label)
+        val normal = HeartRateEntry("spo2", midnight + 60)
+        val nested = HeartRateEntry("spo2", value = """{"time":$midnight,"spo2":97}""")
+        val page = FitnessResult(listOf(normal, nested), hasMore = true, nextKey = "older")
+        assertEquals(page, window.select(page))
+        assertNull(window.select(FitnessResult(listOf(HeartRateEntry("spo2")))))
+    }
+
+    @Test
+    fun sessionQueriesKeepTheirOwnWindow() {
+        val window = MiSampleWindow("sleep", midnight, label)
+        val page = FitnessResult(listOf(HeartRateEntry("sleep", midnight - 3600)))
+        assertEquals(midnight, window.queryStart)
+        assertEquals(page, window.select(page))
+    }
 
     @Test
     fun dailyReportUsesTheDirectKeyAndFollowsEveryPage() = runTest {
@@ -68,6 +141,8 @@ class MiDailyDataTest {
         assertNull(stalled)
         for (invalid in listOf(
             """{"result":{}}""",
+            """{"result":{"data_list":[]}}""",
+            """{"result":{"has_more":false}}""",
             """{"result":{"data_list":[],"has_more":true}}""",
             """{"result":{"data_list":[],"has_more":true,"next_key":null}}""",
             """{"result":{"data_list":[{"tag":"daily_fitness","key":"sleep","time":$label,"value":{}}],"has_more":false}}""",
@@ -79,13 +154,20 @@ class MiDailyDataTest {
 
     @Test
     fun stressSamplesKeepTheirActualClockAndDirectOffset() = runTest {
-        val result = readMiDailyRows(MiDailyStream.STRESS_POINTS, midnight - 1, midnight + 1) { path, params ->
+        var calls = 0
+        val result = readMiDailyRows(MiDailyStream.STRESS_POINTS, midnight - 1, midnight) { path, params ->
+            assertEquals(1, ++calls)
             assertEquals("/app/v1/data/get_fitness_data_by_time", path)
             assertEquals("stress", params["key"])
+            assertEquals(midnight - 86400, params["start_time"])
+            assertEquals(midnight + 1, params["end_time"])
             assertTrue("tag" !in params)
             Json.parseToJsonElement(
-                """{"result":{"data_list":[{"key":"stress","time":$midnight,"zone_offset":28800,
-                "value":"{\"time\":$midnight,\"stress\":27}"}],"has_more":false}}""",
+                """{"result":{"data_list":[
+                {"key":"stress","time":${midnight + 1},"value":{"stress":45}},
+                {"key":"stress","time":$midnight,"zone_offset":28800,"value":"{\"time\":$midnight,\"stress\":27}"},
+                {"key":"stress","time":${midnight - 1},"value":null}
+                ],"has_more":true,"next_key":"older"}}""",
             )
         }
         val sample = result?.single()?.let(MiDailyParsers::stressSample)

@@ -49,17 +49,14 @@ internal object DailyMetrics {
     }.getOrNull()
 }
 
-/**
- * Read the indexed window once. Calendar reports can confirm removal independently per
- * day. A null set covers the entire window, used for a complete stream of timed samples.
- */
+/** Only retire absent records for which the source confirmed a complete read. */
 internal suspend fun LocalHealthRecordStore.storeDailyPoints(
     accountId: String,
     metric: String,
     fromSeconds: Long,
     toSeconds: Long,
     records: List<LocalHealthRecord>,
-    confirmedDates: Set<Long>?,
+    canRetire: (Long) -> Boolean,
     preservePayloadDates: Set<Long> = emptySet(),
 ): UpsertResult = mutex.withLock {
     var inserted = 0
@@ -78,7 +75,7 @@ internal suspend fun LocalHealthRecordStore.storeDailyPoints(
             if (insertOrUpdateDailyPoint(accountId, record)) inserted++ else corrected++
         }
         for (old in previous.values) {
-            if (confirmedDates != null && old.timestampSeconds !in confirmedDates) continue
+            if (!canRetire(old.timestampSeconds)) continue
             queries.setDestinationState(DestinationState.RETIRED.name, accountId, old.fingerprint, RecordDestination.HEALTH.name)
             retired = true
         }
